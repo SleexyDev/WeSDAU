@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
@@ -104,6 +105,92 @@ private fun LiquidUpdateDialog(
     val dimColor = themeColors.dialogScrim
     val snapshotImage = remember(pageSnapshot) { pageSnapshot?.asImageBitmap() }
     val backdrop = rememberLayerBackdrop()
+    val isMaterial = themeColors.isMaterialDesign
+
+    if (isMaterial) {
+        val m = themeColors.material
+        MaterialDialogScaffold(
+            onDismiss = onDismiss,
+            dismissEnabled = !forced,
+            maxWidth = 360.dp,
+            horizontalPadding = 28.dp
+        ) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 24.dp, top = 24.dp, end = 24.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                BasicText(
+                    text = "发现新版本",
+                    modifier = Modifier.weight(1f),
+                    style = TextStyle(m.onSurface, 22.sp, FontWeight.SemiBold)
+                )
+                MaterialSectionChip(label = versionName, selected = true)
+            }
+            BasicText(
+                text = "更新内容",
+                modifier = Modifier.padding(start = 24.dp, top = 12.dp, end = 24.dp, bottom = 6.dp),
+                style = TextStyle(m.onSurfaceVariant, 13.sp, FontWeight.SemiBold)
+            )
+            Column(
+                Modifier
+                    .padding(horizontal = 24.dp)
+                    .heightIn(min = 64.dp, max = 220.dp)
+                    .verticalScroll(rememberScrollState())
+            ) {
+                BasicText(
+                    text = changelog,
+                    style = TextStyle(m.onSurfaceVariant, 14.sp, lineHeight = 22.sp)
+                )
+            }
+            Row(
+                Modifier
+                    .padding(start = 24.dp, top = 20.dp, end = 24.dp, bottom = 22.dp)
+                    .fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (!forced) {
+                    MaterialButton(
+                        onClick = onDismiss,
+                        variant = MaterialButtonVariant.TEXT,
+                        enabled = !downloading,
+                        height = 40.dp,
+                        horizontalPadding = 14.dp
+                    ) { fg ->
+                        BasicText("稍后", style = TextStyle(fg, 14.sp, FontWeight.SemiBold))
+                    }
+                }
+                MaterialButton(
+                    onClick = onUpdate,
+                    variant = MaterialButtonVariant.FILLED,
+                    enabled = !downloading,
+                    height = 42.dp,
+                    horizontalPadding = 20.dp
+                ) { fg ->
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (downloading) {
+                            MaterialCircularProgressIndicator(
+                                size = 16.dp,
+                                strokeWidth = 2.dp,
+                                color = fg
+                            )
+                        }
+                        BasicText(
+                            if (downloading) "正在下载…" else "立即更新",
+                            style = TextStyle(fg, 14.sp, FontWeight.SemiBold)
+                        )
+                    }
+                }
+            }
+        }
+        return
+    }
 
     Box(
         Modifier.fillMaxSize(),
@@ -138,26 +225,38 @@ private fun LiquidUpdateDialog(
                 onClick = onDismiss
             )
         )
+        val isMaterial = themeColors.isMaterialDesign
         Column(
             Modifier
-                .padding(horizontal = 40.dp)
+                .padding(horizontal = if (isMaterial) 28.dp else 40.dp)
                 .fillMaxWidth()
                 .widthIn(max = 360.dp)
-                .drawBackdrop(
-                    backdrop = backdrop,
-                    shape = { RoundedRectangle(48.dp) },
-                    effects = {
-                        colorControls(
-                            brightness = if (themeColors.isDark) 0f else 0.08f,
-                            saturation = if (themeColors.isDark) 0.54f else 1.35f
+                .then(
+                    if (isMaterial) {
+                        Modifier.materialSurface(
+                            shape = RoundedCornerShape(28.dp),
+                            level = MaterialSurfaceLevel.HIGH,
+                            border = true,
+                            elevationDp = 8.dp
                         )
-                        blur((if (themeColors.isDark) 8.dp else 12.dp).toPx())
-                        lens(24.dp.toPx(), 48.dp.toPx(), depthEffect = true)
-                    },
-                    highlight = {
-                        Highlight.Plain.copy(alpha = if (themeColors.isDark) 0.12f else 1f)
-                    },
-                    onDrawSurface = { drawRect(containerColor) }
+                    } else {
+                        Modifier.drawBackdrop(
+                            backdrop = backdrop,
+                            shape = { RoundedRectangle(48.dp) },
+                            effects = {
+                                colorControls(
+                                    brightness = if (themeColors.isDark) 0f else 0.08f,
+                                    saturation = if (themeColors.isDark) 0.54f else 1.35f
+                                )
+                                blur((if (themeColors.isDark) 8.dp else 12.dp).toPx())
+                                lens(24.dp.toPx(), 48.dp.toPx(), depthEffect = true)
+                            },
+                            highlight = {
+                                Highlight.Plain.copy(alpha = if (themeColors.isDark) 0.12f else 1f)
+                            },
+                            onDrawSurface = { drawRect(containerColor) }
+                        )
+                    }
                 )
                 .clickable(
                     interactionSource = null,
@@ -213,7 +312,7 @@ private fun LiquidUpdateDialog(
                     label = if (downloading) "正在下载…" else "立即更新",
                     style = LiquidButtonStyle.TINTED,
                     backdrop = backdrop,
-                    foreground = Color.White,
+                    foreground = if (isMaterial) themeColors.material.onPrimary else Color.White,
                     enabled = !downloading,
                     onClick = onUpdate,
                     modifier = Modifier.weight(1f)

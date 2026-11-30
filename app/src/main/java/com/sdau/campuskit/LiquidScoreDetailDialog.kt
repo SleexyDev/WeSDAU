@@ -121,6 +121,86 @@ private fun LiquidScoreDetailDialog(
     val backdrop = rememberLayerBackdrop()
     val title = courseName.ifBlank { "课程成绩" }
     val titleTextSize = ((212f / title.length.coerceAtLeast(1)).coerceIn(9f, 20f) + 1f).sp
+    val useMaterial = themeColors.isMaterialDesign
+
+    if (useMaterial) {
+        val m = themeColors.material
+        MaterialDialogScaffold(
+            onDismiss = onDismiss,
+            maxWidth = 360.dp,
+            horizontalPadding = 28.dp,
+            cardModifier = Modifier.animateContentSize(
+                animationSpec = tween(durationMillis = 260, easing = MaterialEmphasizedDecelerate)
+            )
+        ) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 24.dp, top = 20.dp, end = 20.dp, bottom = 12.dp)
+            ) {
+                BasicText(
+                    "成绩构成",
+                    style = TextStyle(m.onSurfaceVariant, 12.sp, FontWeight.Medium)
+                )
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp, end = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        Modifier
+                            .padding(end = 10.dp)
+                            .size(width = 4.dp, height = 26.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(m.primary)
+                    )
+                    BasicText(
+                        title,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        softWrap = false,
+                        style = TextStyle(m.onSurface, titleTextSize, FontWeight.SemiBold)
+                    )
+                }
+            }
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 20.dp, end = 20.dp, bottom = 20.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                when {
+                    detail != null -> ScoreDetailDialogContent(
+                        detail = detail,
+                        totalScoreColor = Color(totalScoreColor),
+                        contentColor = m.onSurface,
+                        secondaryColor = m.onSurfaceVariant
+                    )
+                    errorMessage != null -> BasicText(
+                        errorMessage,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 108.dp)
+                            .padding(14.dp),
+                        style = TextStyle(m.error, 14.sp, lineHeight = 21.sp)
+                    )
+                    else -> Row(
+                        Modifier.height(126.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        MaterialCircularProgressIndicator(size = 26.dp, strokeWidth = 3.dp)
+                        BasicText(
+                            "正在加载成绩构成…",
+                            style = TextStyle(m.onSurfaceVariant, 14.sp, FontWeight.Medium)
+                        )
+                    }
+                }
+            }
+        }
+        return
+    }
 
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Box(
@@ -149,28 +229,41 @@ private fun LiquidScoreDetailDialog(
                     onClick = onDismiss
                 )
         )
+        val useMaterial = themeColors.isMaterialDesign
         Column(
             Modifier
                 .padding(horizontal = 32.dp)
                 .fillMaxWidth()
                 .widthIn(max = 360.dp)
-                .clip(RoundedRectangle(24.dp))
-                .drawBackdrop(
-                    backdrop = backdrop,
-                    shape = { RoundedRectangle(24.dp) },
-                    effects = {
-                        colorControls(
-                            brightness = if (themeColors.isDark) 0f else 0.15f,
-                            saturation = if (themeColors.isDark) 0.54f else 0.72f
+                .then(
+                    if (useMaterial) {
+                        Modifier.materialSurface(
+                            shape = RoundedCornerShape(28.dp),
+                            level = MaterialSurfaceLevel.HIGH,
+                            border = true,
+                            elevationDp = 8.dp
                         )
-                        blur((if (themeColors.isDark) 8.dp else 9.dp).toPx())
-                        lens(16.dp.toPx(), 32.dp.toPx())
-                    },
-                    shadow = null,
-                    highlight = {
-                        Highlight.Default.copy(alpha = if (themeColors.isDark) 0.10f else 0.50f)
-                    },
-                    onDrawSurface = { drawRect(containerColor) }
+                    } else {
+                        Modifier
+                            .clip(RoundedRectangle(24.dp))
+                            .drawBackdrop(
+                                backdrop = backdrop,
+                                shape = { RoundedRectangle(24.dp) },
+                                effects = {
+                                    colorControls(
+                                        brightness = if (themeColors.isDark) 0f else 0.15f,
+                                        saturation = if (themeColors.isDark) 0.54f else 0.72f
+                                    )
+                                    blur((if (themeColors.isDark) 8.dp else 9.dp).toPx())
+                                    lens(16.dp.toPx(), 32.dp.toPx())
+                                },
+                                shadow = null,
+                                highlight = {
+                                    Highlight.Default.copy(alpha = if (themeColors.isDark) 0.10f else 0.50f)
+                                },
+                                onDrawSurface = { drawRect(containerColor) }
+                            )
+                    }
                 )
                 .clickable(
                     interactionSource = null,
@@ -285,16 +378,28 @@ private fun ScoreDetailDialogContent(
     contentColor: Color,
     secondaryColor: Color
 ) {
+    val themeColors = CampusComposeTheme.colors
+    val isMaterial = themeColors.isMaterialDesign
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
             Modifier
                 .fillMaxWidth()
-                .border(
-                    width = 1.dp,
-                    color = CampusComposeTheme.colors.glassOutline,
-                    shape = RoundedCornerShape(20.dp)
+                .then(
+                    if (isMaterial) {
+                        Modifier.materialSurface(
+                            shape = RoundedCornerShape(18.dp),
+                            level = MaterialSurfaceLevel.LOW,
+                            border = true
+                        )
+                    } else {
+                        Modifier.border(
+                            width = 1.dp,
+                            color = themeColors.glassOutline,
+                            shape = RoundedCornerShape(20.dp)
+                        )
+                    }
                 )
-                .padding(start = 10.dp, top = 9.dp, end = 18.dp, bottom = 9.dp),
+                .padding(start = 14.dp, top = 11.dp, end = 18.dp, bottom = 11.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             BasicText(
@@ -364,14 +469,25 @@ private fun ScoreDetailMetric(
     secondaryColor: Color,
     modifier: Modifier = Modifier
 ) {
+    val themeColors = CampusComposeTheme.colors
     Column(
         modifier
-            .border(
-                width = 1.dp,
-                color = CampusComposeTheme.colors.glassOutline,
-                shape = RoundedCornerShape(20.dp)
+            .then(
+                if (themeColors.isMaterialDesign) {
+                    Modifier.materialSurface(
+                        shape = RoundedCornerShape(16.dp),
+                        level = MaterialSurfaceLevel.LOW,
+                        border = true
+                    )
+                } else {
+                    Modifier.border(
+                        width = 1.dp,
+                        color = themeColors.glassOutline,
+                        shape = RoundedCornerShape(20.dp)
+                    )
+                }
             )
-            .padding(start = 16.dp, top = 9.dp, end = 8.dp, bottom = 9.dp)
+            .padding(start = 16.dp, top = 10.dp, end = 10.dp, bottom = 10.dp)
     ) {
         BasicText(label, style = TextStyle(secondaryColor, 13.sp))
         BasicText(

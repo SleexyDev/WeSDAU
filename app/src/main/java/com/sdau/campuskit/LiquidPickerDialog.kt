@@ -6,6 +6,7 @@ import android.view.View
 import android.widget.FrameLayout
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -114,6 +115,96 @@ private fun LiquidPickerDialog(
     val snapshotImage = remember(pageSnapshot) { pageSnapshot?.asImageBitmap() }
     val backdrop = rememberLayerBackdrop()
     val panelCorner = if (highFrost) 28.dp else 48.dp
+    val isMaterial = themeColors.isMaterialDesign
+
+    if (isMaterial) {
+        val m = themeColors.material
+        MaterialDialogScaffold(
+            onDismiss = onDismiss,
+            maxWidth = 360.dp,
+            horizontalPadding = 28.dp
+        ) {
+            BasicText(
+                title,
+                modifier = Modifier.padding(start = 24.dp, top = 22.dp, end = 24.dp, bottom = 10.dp),
+                style = TextStyle(m.onSurface, 20.sp, FontWeight.SemiBold)
+            )
+            Column(
+                Modifier
+                    .padding(start = 12.dp, end = 12.dp, bottom = 16.dp)
+                    .heightIn(max = 360.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                options.forEach { option ->
+                    val optionShape = RoundedCornerShape(14.dp)
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(optionShape)
+                            .background(
+                                if (option.selected) m.secondaryContainer else Color.Transparent,
+                                optionShape
+                            )
+                            .materialRippleClickable(
+                                rippleColor = if (option.selected) m.onSecondaryContainer else m.onSurface,
+                                role = Role.RadioButton,
+                                onClick = option.onClick
+                            )
+                            .padding(horizontal = 14.dp, vertical = if (option.subtitle.isNotBlank()) 11.dp else 13.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            Modifier
+                                .size(20.dp)
+                                .clip(androidx.compose.foundation.shape.CircleShape)
+                                .border(
+                                    width = 2.dp,
+                                    color = if (option.selected) m.primary else m.outline,
+                                    shape = androidx.compose.foundation.shape.CircleShape
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (option.selected) {
+                                Box(
+                                    Modifier
+                                        .size(10.dp)
+                                        .clip(androidx.compose.foundation.shape.CircleShape)
+                                        .background(m.primary)
+                                )
+                            }
+                        }
+                        Column(Modifier.weight(1f)) {
+                            BasicText(
+                                option.title,
+                                style = TextStyle(
+                                    color = if (option.selected) m.onSecondaryContainer else m.onSurface,
+                                    fontSize = 15.sp,
+                                    fontWeight = if (option.selected) FontWeight.SemiBold else FontWeight.Medium
+                                )
+                            )
+                            if (option.subtitle.isNotBlank()) {
+                                BasicText(
+                                    option.subtitle,
+                                    modifier = Modifier.padding(top = 2.dp),
+                                    style = TextStyle(
+                                        color = if (option.selected) {
+                                            m.onSecondaryContainer.copy(alpha = 0.8f)
+                                        } else {
+                                            m.onSurfaceVariant
+                                        },
+                                        fontSize = 12.sp
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
 
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Box(
@@ -142,33 +233,45 @@ private fun LiquidPickerDialog(
                     onClick = onDismiss
                 )
         )
+        val isMaterial = themeColors.isMaterialDesign
         Column(
             Modifier
-                .padding(horizontal = if (highFrost) 46.dp else 40.dp)
+                .padding(horizontal = if (isMaterial) 28.dp else if (highFrost) 46.dp else 40.dp)
                 .fillMaxWidth()
                 .widthIn(max = 360.dp)
-                .drawBackdrop(
-                    backdrop = backdrop,
-                    shape = { RoundedRectangle(panelCorner) },
-                    effects = {
-                        if (themeColors.isDark) {
-                            colorControls(brightness = 0f, saturation = 1.08f)
-                            blur(8.dp.toPx())
-                            lens(10.dp.toPx(), 20.dp.toPx(), depthEffect = true)
-                        } else if (highFrost) {
-                            colorControls(brightness = 0.16f, saturation = 0.62f)
-                            blur(20.dp.toPx())
-                            lens(10.dp.toPx(), 20.dp.toPx(), depthEffect = true)
-                        } else {
-                            colorControls(brightness = 0.08f, saturation = 1.35f)
-                            blur(12.dp.toPx())
-                            lens(24.dp.toPx(), 48.dp.toPx(), depthEffect = true)
-                        }
-                    },
-                    highlight = {
-                        Highlight.Plain.copy(alpha = if (themeColors.isDark) 0.12f else 1f)
-                    },
-                    onDrawSurface = { drawRect(containerColor) }
+                .then(
+                    if (isMaterial) {
+                        Modifier.materialSurface(
+                            shape = RoundedCornerShape(28.dp),
+                            level = MaterialSurfaceLevel.HIGH,
+                            border = true,
+                            elevationDp = 8.dp
+                        )
+                    } else {
+                        Modifier.drawBackdrop(
+                            backdrop = backdrop,
+                            shape = { RoundedRectangle(panelCorner) },
+                            effects = {
+                                if (themeColors.isDark) {
+                                    colorControls(brightness = 0f, saturation = 1.08f)
+                                    blur(8.dp.toPx())
+                                    lens(10.dp.toPx(), 20.dp.toPx(), depthEffect = true)
+                                } else if (highFrost) {
+                                    colorControls(brightness = 0.16f, saturation = 0.62f)
+                                    blur(20.dp.toPx())
+                                    lens(10.dp.toPx(), 20.dp.toPx(), depthEffect = true)
+                                } else {
+                                    colorControls(brightness = 0.08f, saturation = 1.35f)
+                                    blur(12.dp.toPx())
+                                    lens(24.dp.toPx(), 48.dp.toPx(), depthEffect = true)
+                                }
+                            },
+                            highlight = {
+                                Highlight.Plain.copy(alpha = if (themeColors.isDark) 0.12f else 1f)
+                            },
+                            onDrawSurface = { drawRect(containerColor) }
+                        )
+                    }
                 )
                 .clickable(
                     interactionSource = null,
@@ -204,28 +307,38 @@ private fun LiquidPickerDialog(
                 options.forEach { option ->
                     val optionForeground = contentColor
                     if (highFrost) {
-                        val itemShape = RoundedCornerShape(14.dp)
+                        val optionShape = RoundedCornerShape(14.dp)
                         Row(
                             Modifier
                                 .fillMaxWidth()
                                 .height(48.dp)
-                                .clip(itemShape)
-                                .background(
-                                    brush = Brush.linearGradient(
-                                        listOf(
-                                            Color.White.copy(
-                                                alpha = if (option.selected) {
-                                                    if (themeColors.isDark) 0.12f else 0.52f
-                                                } else 0f
-                                            ),
-                                            accentColor.copy(
-                                                alpha = if (option.selected) {
-                                                    if (themeColors.isDark) 0.10f else 0.30f
-                                                } else 0f
-                                            )
+                                .clip(optionShape)
+                                .then(
+                                    if (isMaterial) {
+                                        Modifier.background(
+                                            if (option.selected) themeColors.material.secondaryContainer
+                                            else Color.Transparent,
+                                            optionShape
                                         )
-                                    ),
-                                    shape = itemShape
+                                    } else {
+                                        Modifier.background(
+                                            brush = Brush.linearGradient(
+                                                listOf(
+                                                    Color.White.copy(
+                                                        alpha = if (option.selected) {
+                                                            if (themeColors.isDark) 0.12f else 0.52f
+                                                        } else 0f
+                                                    ),
+                                                    accentColor.copy(
+                                                        alpha = if (option.selected) {
+                                                            if (themeColors.isDark) 0.10f else 0.30f
+                                                        } else 0f
+                                                    )
+                                                )
+                                            ),
+                                            shape = optionShape
+                                        )
+                                    }
                                 )
                                 .clickable(
                                     interactionSource = null,
@@ -240,7 +353,11 @@ private fun LiquidPickerDialog(
                                 option.title,
                                 modifier = Modifier.weight(1f),
                                 style = TextStyle(
-                                    color = if (option.selected) accentColor else contentColor,
+                                    color = when {
+                                        isMaterial && option.selected -> themeColors.material.onSecondaryContainer
+                                        option.selected -> accentColor
+                                        else -> contentColor
+                                    },
                                     fontSize = 14.sp,
                                     fontWeight = if (option.selected) FontWeight.SemiBold else FontWeight.Medium
                                 )

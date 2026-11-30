@@ -10,7 +10,10 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -180,7 +183,14 @@ internal fun LiquidStatusToast(
     }
     val reveal by animateFloatAsState(
         targetValue = if (visible) 1f else 0f,
-        animationSpec = tween(durationMillis = if (visible) 180 else 130),
+        animationSpec = tween(
+            durationMillis = if (visible) 220 else 140,
+            easing = if (visible) {
+                if (CampusComposeTheme.colors.isMaterialDesign) MaterialEmphasizedDecelerate else androidx.compose.animation.core.FastOutSlowInEasing
+            } else {
+                if (CampusComposeTheme.colors.isMaterialDesign) MaterialEmphasizedAccelerate else androidx.compose.animation.core.FastOutSlowInEasing
+            }
+        ),
         label = "liquidStatusToastReveal"
     )
     val loadingTransition = rememberInfiniteTransition(label = "liquidStatusToastLoading")
@@ -193,7 +203,18 @@ internal fun LiquidStatusToast(
         label = "liquidStatusToastLoadingRotation"
     )
     val themeColors = CampusComposeTheme.colors
-    val accent = themeColors.accent
+    val isMaterial = themeColors.isMaterialDesign
+    val accent = if (isMaterial) themeColors.material.primaryContainer else themeColors.accent
+    val iconTint = if (isMaterial) {
+        when (displayVisual) {
+            LiquidToastVisual.ERROR -> themeColors.material.errorContainer
+            else -> themeColors.material.primaryContainer
+        }
+    } else {
+        accent
+    }
+    val textColor = if (isMaterial) themeColors.material.inverseOnSurface else themeColors.primaryText
+    val actionColor = if (isMaterial) themeColors.material.primaryContainer else accent
 
     Row(
         modifier
@@ -201,32 +222,42 @@ internal fun LiquidStatusToast(
                 alpha = reveal
                 translationY = (1f - reveal) * 10.dp.toPx()
             }
-            .drawBackdrop(
-                backdrop = backdrop,
-                shape = { Capsule() },
-                effects = {
-                    if (themeColors.isDark) {
-                        colorControls(brightness = 0f, saturation = 0.48f)
-                    }
-                    blur((if (themeColors.isDark) 8.dp else 14.dp).toPx())
-                    lens(3.dp.toPx(), 7.dp.toPx())
-                },
-                highlight = {
-                    Highlight.Default.copy(alpha = if (themeColors.isDark) 0.12f else 0.52f)
-                },
-                shadow = {
-                    Shadow(radius = 7.dp, color = themeColors.shadow)
-                },
-                innerShadow = {
-                    InnerShadow(
-                        radius = 2.dp,
-                        color = Color.White.copy(alpha = if (themeColors.isDark) 0.08f else 0.28f)
-                    )
-                },
-                onDrawSurface = {
-                    drawRect(
-                        if (themeColors.isDark) themeColors.glassStrongSurface.copy(alpha = 0.82f)
-                        else Color(0xFFF8FAFF).copy(alpha = 0.48f)
+            .then(
+                if (isMaterial) {
+                    val shape = RoundedCornerShape(14.dp)
+                    Modifier
+                        .shadow(6.dp, shape, ambientColor = themeColors.shadow, spotColor = themeColors.shadow)
+                        .clip(shape)
+                        .background(themeColors.material.inverseSurface, shape)
+                } else {
+                    Modifier.drawBackdrop(
+                        backdrop = backdrop,
+                        shape = { Capsule() },
+                        effects = {
+                            if (themeColors.isDark) {
+                                colorControls(brightness = 0f, saturation = 0.48f)
+                            }
+                            blur((if (themeColors.isDark) 8.dp else 14.dp).toPx())
+                            lens(3.dp.toPx(), 7.dp.toPx())
+                        },
+                        highlight = {
+                            Highlight.Default.copy(alpha = if (themeColors.isDark) 0.12f else 0.52f)
+                        },
+                        shadow = {
+                            Shadow(radius = 7.dp, color = themeColors.shadow)
+                        },
+                        innerShadow = {
+                            InnerShadow(
+                                radius = 2.dp,
+                                color = Color.White.copy(alpha = if (themeColors.isDark) 0.08f else 0.28f)
+                            )
+                        },
+                        onDrawSurface = {
+                            drawRect(
+                                if (themeColors.isDark) themeColors.glassStrongSurface.copy(alpha = 0.82f)
+                                else Color(0xFFF8FAFF).copy(alpha = 0.48f)
+                            )
+                        }
                     )
                 }
             )
@@ -239,6 +270,14 @@ internal fun LiquidStatusToast(
                 Modifier.size(30.dp),
                 contentAlignment = Alignment.Center
             ) {
+                if (isMaterial && displayVisual == LiquidToastVisual.LOADING) {
+                    MaterialCircularProgressIndicator(
+                        size = 18.dp,
+                        strokeWidth = 2.4.dp,
+                        color = themeColors.material.primaryContainer,
+                        trackColor = themeColors.material.inverseOnSurface.copy(alpha = 0.2f)
+                    )
+                } else {
                 Canvas(
                     Modifier
                         .size(19.dp)
@@ -249,11 +288,11 @@ internal fun LiquidStatusToast(
                     when (displayVisual) {
                     LiquidToastVisual.LOADING -> {
                         drawCircle(
-                            color = accent.copy(alpha = 0.18f),
+                            color = iconTint.copy(alpha = 0.22f),
                             style = Stroke(width = 2.3.dp.toPx())
                         )
                         drawArc(
-                            color = accent,
+                            color = iconTint,
                             startAngle = -90f,
                             sweepAngle = 250f,
                             useCenter = false,
@@ -263,14 +302,14 @@ internal fun LiquidStatusToast(
 
                     LiquidToastVisual.SUCCESS -> {
                         drawLine(
-                            color = accent,
+                            color = iconTint,
                             start = Offset(size.width * 0.18f, size.height * 0.52f),
                             end = Offset(size.width * 0.42f, size.height * 0.75f),
                             strokeWidth = 2.5.dp.toPx(),
                             cap = StrokeCap.Round
                         )
                         drawLine(
-                            color = accent,
+                            color = iconTint,
                             start = Offset(size.width * 0.42f, size.height * 0.75f),
                             end = Offset(size.width * 0.84f, size.height * 0.28f),
                             strokeWidth = 2.5.dp.toPx(),
@@ -282,7 +321,7 @@ internal fun LiquidStatusToast(
                     LiquidToastVisual.BELL_OFF -> {
                         val strokeWidth = 2.15.dp.toPx()
                         drawArc(
-                            color = accent,
+                            color = iconTint,
                             startAngle = 180f,
                             sweepAngle = 180f,
                             useCenter = false,
@@ -291,34 +330,34 @@ internal fun LiquidStatusToast(
                             style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
                         )
                         drawLine(
-                            color = accent,
+                            color = iconTint,
                             start = Offset(size.width * 0.24f, size.height * 0.48f),
                             end = Offset(size.width * 0.17f, size.height * 0.72f),
                             strokeWidth = strokeWidth,
                             cap = StrokeCap.Round
                         )
                         drawLine(
-                            color = accent,
+                            color = iconTint,
                             start = Offset(size.width * 0.76f, size.height * 0.48f),
                             end = Offset(size.width * 0.83f, size.height * 0.72f),
                             strokeWidth = strokeWidth,
                             cap = StrokeCap.Round
                         )
                         drawLine(
-                            color = accent,
+                            color = iconTint,
                             start = Offset(size.width * 0.17f, size.height * 0.72f),
                             end = Offset(size.width * 0.83f, size.height * 0.72f),
                             strokeWidth = strokeWidth,
                             cap = StrokeCap.Round
                         )
                         drawCircle(
-                            color = accent,
+                            color = iconTint,
                             radius = 1.75.dp.toPx(),
                             center = Offset(size.width * 0.5f, size.height * 0.84f)
                         )
                         if (displayVisual == LiquidToastVisual.BELL_ON) {
                             drawArc(
-                                color = accent,
+                                color = iconTint,
                                 startAngle = 115f,
                                 sweepAngle = 130f,
                                 useCenter = false,
@@ -327,7 +366,7 @@ internal fun LiquidStatusToast(
                                 style = Stroke(width = 1.7.dp.toPx(), cap = StrokeCap.Round)
                             )
                             drawArc(
-                                color = accent,
+                                color = iconTint,
                                 startAngle = -65f,
                                 sweepAngle = 130f,
                                 useCenter = false,
@@ -336,7 +375,7 @@ internal fun LiquidStatusToast(
                                 style = Stroke(width = 1.7.dp.toPx(), cap = StrokeCap.Round)
                             )
                         } else {
-                            if (!themeColors.isDark) {
+                            if (!themeColors.isDark && !isMaterial) {
                             drawLine(
                                 color = Color.White.copy(alpha = 0.86f),
                                 start = Offset(size.width * 0.15f, size.height * 0.16f),
@@ -346,7 +385,7 @@ internal fun LiquidStatusToast(
                             )
                             }
                             drawLine(
-                                color = accent,
+                                color = iconTint,
                                 start = Offset(size.width * 0.15f, size.height * 0.16f),
                                 end = Offset(size.width * 0.85f, size.height * 0.84f),
                                 strokeWidth = 2.15.dp.toPx(),
@@ -359,14 +398,14 @@ internal fun LiquidStatusToast(
 
                     LiquidToastVisual.ERROR -> {
                         drawLine(
-                            color = accent,
+                            color = iconTint,
                             start = Offset(size.width * 0.24f, size.height * 0.24f),
                             end = Offset(size.width * 0.76f, size.height * 0.76f),
                             strokeWidth = 2.5.dp.toPx(),
                             cap = StrokeCap.Round
                         )
                         drawLine(
-                            color = accent,
+                            color = iconTint,
                             start = Offset(size.width * 0.76f, size.height * 0.24f),
                             end = Offset(size.width * 0.24f, size.height * 0.76f),
                             strokeWidth = 2.5.dp.toPx(),
@@ -374,6 +413,7 @@ internal fun LiquidStatusToast(
                         )
                     }
                     }
+                }
                 }
             }
         }
@@ -383,7 +423,7 @@ internal fun LiquidStatusToast(
             maxLines = if (action != null) 2 else Int.MAX_VALUE,
             overflow = TextOverflow.Ellipsis,
             style = TextStyle(
-                color = themeColors.primaryText,
+                color = textColor,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.SemiBold
             )
@@ -399,7 +439,7 @@ internal fun LiquidStatusToast(
                 contentAlignment = Alignment.Center
             ) {
                 BasicText(action.label, style = TextStyle(
-                    color = accent,
+                    color = actionColor,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold
                 ))

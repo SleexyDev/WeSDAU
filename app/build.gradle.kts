@@ -21,8 +21,8 @@ android {
         applicationId = "com.sdau.campuskit"
         minSdk = 26
         targetSdk = 34
-        versionCode = 24
-        versionName = "0.4.9"
+        versionCode = 25
+        versionName = "0.5.0"
         androidResources.localeFilters += arrayOf("zh", "en")
     }
 

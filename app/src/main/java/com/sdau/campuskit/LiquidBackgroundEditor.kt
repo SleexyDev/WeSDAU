@@ -8,10 +8,13 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.MutatorMutex
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -486,17 +489,28 @@ private fun BackgroundEditorScreen(
                 .padding(bottom = FloatingBottomPanelMetrics.BottomInsetDp.dp)
                 .fillMaxWidth()
                 .floatingBottomPanelMotion(panelReveal)
-                .drawBackdrop(
-                    backdrop = backgroundBackdrop,
-                    shape = { RoundedRectangle(FloatingBottomPanelMetrics.RadiusDp.dp) },
-                    effects = {
-                        blur((if (themeColors.isDark) 8.dp else 18.dp).toPx())
-                        lens(4.dp.toPx(), 8.dp.toPx())
-                    },
-                    shadow = {
-                        Shadow(radius = 8.dp, color = themeColors.shadow)
-                    },
-                    onDrawSurface = { drawRect(themeColors.glassSurface) }
+                .then(
+                    if (themeColors.isMaterialDesign) {
+                        Modifier.materialSurface(
+                            shape = androidx.compose.foundation.shape.RoundedCornerShape(FloatingBottomPanelMetrics.RadiusDp.dp),
+                            level = MaterialSurfaceLevel.HIGH,
+                            border = true,
+                            elevationDp = 6.dp
+                        )
+                    } else {
+                        Modifier.drawBackdrop(
+                            backdrop = backgroundBackdrop,
+                            shape = { RoundedRectangle(FloatingBottomPanelMetrics.RadiusDp.dp) },
+                            effects = {
+                                blur((if (themeColors.isDark) 8.dp else 18.dp).toPx())
+                                lens(4.dp.toPx(), 8.dp.toPx())
+                            },
+                            shadow = {
+                                Shadow(radius = 8.dp, color = themeColors.shadow)
+                            },
+                            onDrawSurface = { drawRect(themeColors.glassSurface) }
+                        )
+                    }
                 )
                 .padding(start = FloatingBottomPanelMetrics.ContentSideDp.dp,
                     top = FloatingBottomPanelMetrics.ContentTopDp.dp,
@@ -667,46 +681,54 @@ private fun ReferenceLiquidSlider(
                         if (isLtr) 1f else -1f
                 }
                 .then(if (enabled) dragAnimation.modifier else Modifier)
-                .drawBackdrop(
-                    backdrop = rememberCombinedBackdrop(
-                        backdrop,
-                        rememberBackdrop(trackBackdrop) { drawBackdrop ->
-                            val progress = dragAnimation.pressProgress
-                            scale(lerp(2f / 3f, 1f, progress), lerp(0f, 1f, progress)) {
-                                drawBackdrop()
+                .then(
+                    if (themeColors.isMaterialDesign) {
+                        Modifier
+                            .background(themeColors.material.primary, CircleShape)
+                            .border(2.dp, themeColors.material.onPrimary, CircleShape)
+                    } else {
+                        Modifier.drawBackdrop(
+                            backdrop = rememberCombinedBackdrop(
+                                backdrop,
+                                rememberBackdrop(trackBackdrop) { drawBackdrop ->
+                                    val progress = dragAnimation.pressProgress
+                                    scale(lerp(2f / 3f, 1f, progress), lerp(0f, 1f, progress)) {
+                                        drawBackdrop()
+                                    }
+                                }
+                            ),
+                            shape = { Capsule() },
+                            effects = {
+                                val progress = dragAnimation.pressProgress
+                                blur(8.dp.toPx() * (1f - progress))
+                                lens(10.dp.toPx() * progress, 14.dp.toPx() * progress, chromaticAberration = true)
+                            },
+                            highlight = {
+                                val progress = dragAnimation.pressProgress
+                                Highlight.Ambient.copy(
+                                    width = Highlight.Ambient.width / 1.5f,
+                                    blurRadius = Highlight.Ambient.blurRadius / 1.5f,
+                                    alpha = progress
+                                )
+                            },
+                            shadow = {
+                                Shadow(radius = 4.dp, color = Color.Black.copy(alpha = 0.05f))
+                            },
+                            innerShadow = {
+                                val progress = dragAnimation.pressProgress
+                                InnerShadow(4.dp * progress, alpha = progress)
+                            },
+                            layerBlock = {
+                                scaleX = dragAnimation.scaleX
+                                scaleY = dragAnimation.scaleY
+                                val velocity = dragAnimation.velocity / 10f
+                                scaleX /= 1f - (velocity * .75f).fastCoerceIn(-.2f, .2f)
+                                scaleY *= 1f - (velocity * .25f).fastCoerceIn(-.2f, .2f)
+                            },
+                            onDrawSurface = {
+                                drawRect(Color.White.copy(alpha = 1f - dragAnimation.pressProgress))
                             }
-                        }
-                    ),
-                    shape = { Capsule() },
-                    effects = {
-                        val progress = dragAnimation.pressProgress
-                        blur(8.dp.toPx() * (1f - progress))
-                        lens(10.dp.toPx() * progress, 14.dp.toPx() * progress, chromaticAberration = true)
-                    },
-                    highlight = {
-                        val progress = dragAnimation.pressProgress
-                        Highlight.Ambient.copy(
-                            width = Highlight.Ambient.width / 1.5f,
-                            blurRadius = Highlight.Ambient.blurRadius / 1.5f,
-                            alpha = progress
                         )
-                    },
-                    shadow = {
-                        Shadow(radius = 4.dp, color = Color.Black.copy(alpha = 0.05f))
-                    },
-                    innerShadow = {
-                        val progress = dragAnimation.pressProgress
-                        InnerShadow(4.dp * progress, alpha = progress)
-                    },
-                    layerBlock = {
-                        scaleX = dragAnimation.scaleX
-                        scaleY = dragAnimation.scaleY
-                        val velocity = dragAnimation.velocity / 10f
-                        scaleX /= 1f - (velocity * .75f).fastCoerceIn(-.2f, .2f)
-                        scaleY *= 1f - (velocity * .25f).fastCoerceIn(-.2f, .2f)
-                    },
-                    onDrawSurface = {
-                        drawRect(Color.White.copy(alpha = 1f - dragAnimation.pressProgress))
                     }
                 )
                 .size(40.dp, FloatingBottomPanelMetrics.SliderHeightDp.dp)

@@ -257,36 +257,43 @@ private fun LiquidActionMenu(
     var slidingIndex by remember { mutableStateOf<Int?>(null) }
     val actionBounds = remember(actions) { mutableMapOf<Int, Pair<Float, Float>>() }
     val density = LocalDensity.current
+    val isMaterial = themeColors.isMaterialDesign
     val revealProgress by animateFloatAsState(
         targetValue = if (expanded) 1f else 0f,
         animationSpec = tween(
-            durationMillis = if (expanded) 260 else LIQUID_MENU_COLLAPSE_DURATION_MS.toInt(),
+            durationMillis = if (expanded) (if (isMaterial) 220 else 260) else LIQUID_MENU_COLLAPSE_DURATION_MS.toInt(),
             easing = if (expanded) {
-                CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
+                if (isMaterial) MaterialEmphasizedDecelerate else CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
             } else {
-                CubicBezierEasing(0.4f, 0f, 1f, 1f)
+                if (isMaterial) MaterialEmphasizedAccelerate else CubicBezierEasing(0.4f, 0f, 1f, 1f)
             }
         ),
         label = "actionMenuReveal"
     )
     val panelOffsetPx = with(density) { 7.dp.toPx() }
     val itemOffsetPx = with(density) { 5.dp.toPx() }
-
     Box(Modifier.fillMaxSize()) {
-        Box(
-            Modifier
-                .fillMaxSize()
-                .layerBackdrop(backdrop)
-        ) {
-            if (snapshotImage != null) {
-                Image(
-                    bitmap = snapshotImage,
-                    contentDescription = null,
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.FillBounds
-                )
-            } else {
-                Box(Modifier.fillMaxSize().background(themeColors.pageBackground))
+        if (!isMaterial) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .drawWithContent {
+                        clipRect(0f, 0f, 0f, 0f) {
+                            this@drawWithContent.drawContent()
+                        }
+                    }
+                    .layerBackdrop(backdrop)
+            ) {
+                if (snapshotImage != null) {
+                    Image(
+                        bitmap = snapshotImage,
+                        contentDescription = null,
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.FillBounds
+                    )
+                } else {
+                    Box(Modifier.fillMaxSize().background(themeColors.pageBackground))
+                }
             }
         }
         Box(
@@ -308,37 +315,49 @@ private fun LiquidActionMenu(
                     scaleY = 0.80f + 0.20f * revealProgress
                     transformOrigin = TransformOrigin(1f, 0f)
                 }
-                .drawBackdrop(
-                    backdrop = backdrop,
-                    shape = { RoundedRectangle(22.dp) },
-                    effects = {
-                        vibrancy()
-                        if (themeColors.isDark) {
-                            colorControls(brightness = 0f, saturation = 0.52f)
-                            blur(8.dp.toPx())
-                        } else if (hasCustomBackground) {
-                            colorControls(brightness = 0.06f, saturation = 1.25f)
-                            blur(12.dp.toPx())
-                        } else {
-                            colorControls(brightness = 0.10f, saturation = 0.88f)
-                            blur(18.dp.toPx())
-                        }
-                        lens(12.dp.toPx(), 24.dp.toPx(), depthEffect = true)
-                    },
-                    highlight = {
-                        Highlight.Default.copy(alpha = if (themeColors.isDark) 0.12f else 0.68f)
-                    },
-                    onDrawSurface = {
-                        drawRect(
-                            if (themeColors.isDark) {
-                                themeColors.glassStrongSurface
-                            } else {
-                                Color.White.copy(alpha = if (hasCustomBackground) 0.30f else 0.42f)
+                .then(
+                    if (isMaterial) {
+                        Modifier.materialSurface(
+                            shape = RoundedCornerShape(16.dp),
+                            level = MaterialSurfaceLevel.HIGH,
+                            border = true,
+                            elevationDp = 6.dp
+                        )
+                    } else {
+                        Modifier.drawBackdrop(
+                            backdrop = backdrop,
+                            shape = { RoundedRectangle(22.dp) },
+                            effects = {
+                                vibrancy()
+                                if (themeColors.isDark) {
+                                    colorControls(brightness = 0f, saturation = 0.52f)
+                                    blur(8.dp.toPx())
+                                } else if (hasCustomBackground) {
+                                    colorControls(brightness = 0.06f, saturation = 1.25f)
+                                    blur(12.dp.toPx())
+                                } else {
+                                    colorControls(brightness = 0.10f, saturation = 0.88f)
+                                    blur(18.dp.toPx())
+                                }
+                                lens(12.dp.toPx(), 24.dp.toPx(), depthEffect = true)
+                            },
+                            shadow = null,
+                            highlight = {
+                                Highlight.Default.copy(alpha = if (themeColors.isDark) 0.12f else 0.68f)
+                            },
+                            onDrawSurface = {
+                                drawRect(
+                                    if (themeColors.isDark) {
+                                        themeColors.glassStrongSurface
+                                    } else {
+                                        Color.White.copy(alpha = if (hasCustomBackground) 0.30f else 0.42f)
+                                    }
+                                )
                             }
                         )
                     }
                 )
-                .clip(panelShape)
+                .clip(if (isMaterial) RoundedCornerShape(16.dp) else panelShape)
                 .pointerInput(actions, checkingUpdate) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
@@ -411,20 +430,30 @@ private fun LiquidActionMenu(
                         }
                         .clip(itemShape)
                         .background(
-                            brush = Brush.linearGradient(
-                                colors = listOf(
-                                    Color.White.copy(alpha = 0.48f * highlightProgress),
-                                    Color.White.copy(alpha = 0.17f * highlightProgress),
-                                    Color(0xFFBDE5FF).copy(alpha = 0.23f * highlightProgress)
-                                ),
-                                start = Offset.Zero,
-                                end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY)
-                            ),
+                            brush = if (isMaterial) {
+                                Brush.linearGradient(
+                                    colors = listOf(
+                                        themeColors.material.secondaryContainer.copy(alpha = 0.72f * highlightProgress),
+                                        themeColors.material.secondaryContainer.copy(alpha = 0.72f * highlightProgress)
+                                    )
+                                )
+                            } else {
+                                Brush.linearGradient(
+                                    colors = listOf(
+                                        Color.White.copy(alpha = 0.48f * highlightProgress),
+                                        Color.White.copy(alpha = 0.17f * highlightProgress),
+                                        Color(0xFFBDE5FF).copy(alpha = 0.23f * highlightProgress)
+                                    ),
+                                    start = Offset.Zero,
+                                    end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY)
+                                )
+                            },
                             shape = itemShape
                         )
                         .background(
                             color = if (isUpdateAction && checkingUpdate) {
-                                Color.White.copy(alpha = 0.18f)
+                                if (isMaterial) themeColors.material.secondaryContainer.copy(alpha = 0.45f)
+                                else Color.White.copy(alpha = 0.18f)
                             } else {
                                 Color.Transparent
                             },
@@ -432,13 +461,22 @@ private fun LiquidActionMenu(
                         )
                         .border(
                             width = 1.dp,
-                            brush = Brush.linearGradient(
-                                listOf(
-                                    Color.White.copy(alpha = 0.88f * highlightProgress),
-                                    Color(0xFF98D7FF).copy(alpha = 0.42f * highlightProgress),
-                                    Color.White.copy(alpha = 0.62f * highlightProgress)
+                            brush = if (isMaterial) {
+                                Brush.linearGradient(
+                                    listOf(
+                                        themeColors.material.outlineVariant.copy(alpha = 0.65f * highlightProgress),
+                                        themeColors.material.outlineVariant.copy(alpha = 0.65f * highlightProgress)
+                                    )
                                 )
-                            ),
+                            } else {
+                                Brush.linearGradient(
+                                    listOf(
+                                        Color.White.copy(alpha = 0.88f * highlightProgress),
+                                        Color(0xFF98D7FF).copy(alpha = 0.42f * highlightProgress),
+                                        Color.White.copy(alpha = 0.62f * highlightProgress)
+                                    )
+                                )
+                            },
                             shape = itemShape
                         )
                         .semantics {
@@ -554,14 +592,15 @@ private fun LiquidScoreTermDropdown(
         maxMenuHeight,
         with(density) { (terms.size * 44 + 12).dp.roundToPx() }
     )
+    val isMaterial = themeColors.isMaterialDesign
     val revealProgress by animateFloatAsState(
         targetValue = if (expanded) 1f else 0f,
         animationSpec = tween(
-            durationMillis = if (expanded) 260 else LIQUID_MENU_COLLAPSE_DURATION_MS.toInt(),
+            durationMillis = if (expanded) (if (isMaterial) 220 else 260) else LIQUID_MENU_COLLAPSE_DURATION_MS.toInt(),
             easing = if (expanded) {
-                CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
+                if (isMaterial) MaterialEmphasizedDecelerate else CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
             } else {
-                CubicBezierEasing(0.4f, 0f, 1f, 1f)
+                if (isMaterial) MaterialEmphasizedAccelerate else CubicBezierEasing(0.4f, 0f, 1f, 1f)
             }
         ),
         label = "scoreTermMenuReveal"
@@ -576,35 +615,36 @@ private fun LiquidScoreTermDropdown(
             scrollState.scrollTo(scrollState.maxValue * selectedIndex / denominator)
         }
     }
-
     Box(Modifier.fillMaxSize()) {
-        Box(
-            Modifier
-                .fillMaxSize()
-                // Keep a full-size recorded layer so blur and lens effects can
-                // sample pixels beyond the panel edges. Only the on-screen copy
-                // is clipped to the panel, leaving the live term arrow visible.
-                .drawWithContent {
-                    clipRect(
-                        left = menuX.toFloat(),
-                        top = menuY.toFloat(),
-                        right = (menuX + menuWidth).toFloat(),
-                        bottom = (menuY + menuBackdropHeight).toFloat()
-                    ) {
-                        this@drawWithContent.drawContent()
+        if (!isMaterial) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    // Keep a full-size recorded layer so blur and lens effects can
+                    // sample pixels beyond the panel edges. Only the on-screen copy
+                    // is clipped to the panel, leaving the live term arrow visible.
+                    .drawWithContent {
+                        clipRect(
+                            left = menuX.toFloat(),
+                            top = menuY.toFloat(),
+                            right = (menuX + menuWidth).toFloat(),
+                            bottom = (menuY + menuBackdropHeight).toFloat()
+                        ) {
+                            this@drawWithContent.drawContent()
+                        }
                     }
+                    .layerBackdrop(backdrop)
+            ) {
+                if (snapshotImage != null) {
+                    Image(
+                        bitmap = snapshotImage,
+                        contentDescription = null,
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.FillBounds
+                    )
+                } else {
+                    Box(Modifier.fillMaxSize().background(themeColors.pageBackground))
                 }
-                .layerBackdrop(backdrop)
-        ) {
-            if (snapshotImage != null) {
-                Image(
-                    bitmap = snapshotImage,
-                    contentDescription = null,
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.FillBounds
-                )
-            } else {
-                Box(Modifier.fillMaxSize().background(themeColors.pageBackground))
             }
         }
         Box(
@@ -625,29 +665,41 @@ private fun LiquidScoreTermDropdown(
                     scaleY = 0.80f + 0.20f * revealProgress
                     transformOrigin = TransformOrigin(0.5f, if (expandDownward) 0f else 1f)
                 }
-                .drawBackdrop(
-                    backdrop = backdrop,
-                    shape = { RoundedRectangle(22.dp) },
-                    effects = {
-                        vibrancy()
-                        colorControls(
-                            brightness = if (themeColors.isDark) 0f else 0.06f,
-                            saturation = if (themeColors.isDark) 0.52f else 1.25f
+                .then(
+                    if (isMaterial) {
+                        Modifier.materialSurface(
+                            shape = RoundedCornerShape(16.dp),
+                            level = MaterialSurfaceLevel.HIGH,
+                            border = true,
+                            elevationDp = 6.dp
                         )
-                        blur((if (themeColors.isDark) 8.dp else 12.dp).toPx())
-                        lens(12.dp.toPx(), 24.dp.toPx(), depthEffect = true)
-                    },
-                    highlight = {
-                        Highlight.Default.copy(alpha = if (themeColors.isDark) 0.12f else 0.68f)
-                    },
-                    onDrawSurface = {
-                        drawRect(
-                            if (themeColors.isDark) themeColors.glassStrongSurface
-                            else themeColors.glassSurface
+                    } else {
+                        Modifier.drawBackdrop(
+                            backdrop = backdrop,
+                            shape = { RoundedRectangle(22.dp) },
+                            effects = {
+                                vibrancy()
+                                colorControls(
+                                    brightness = if (themeColors.isDark) 0f else 0.06f,
+                                    saturation = if (themeColors.isDark) 0.52f else 1.25f
+                                )
+                                blur((if (themeColors.isDark) 8.dp else 12.dp).toPx())
+                                lens(12.dp.toPx(), 24.dp.toPx(), depthEffect = true)
+                            },
+                            shadow = null,
+                            highlight = {
+                                Highlight.Default.copy(alpha = if (themeColors.isDark) 0.12f else 0.68f)
+                            },
+                            onDrawSurface = {
+                                drawRect(
+                                    if (themeColors.isDark) themeColors.glassStrongSurface
+                                    else themeColors.glassSurface
+                                )
+                            }
                         )
                     }
                 )
-                .clip(panelShape)
+                .clip(if (isMaterial) RoundedCornerShape(16.dp) else panelShape)
                 .pointerInput(terms, scrollState.maxValue) {
                     val panelPadding = 6.dp.toPx()
                     val rowHeight = 44.dp.toPx()
@@ -733,35 +785,62 @@ private fun LiquidScoreTermDropdown(
                             }
                             .clip(itemShape)
                             .background(
-                                brush = Brush.linearGradient(
-                                    colors = listOf(
-                                        Color.White.copy(alpha = if (active) 0.18f else 0f),
-                                        accentColor.copy(alpha = if (active) 0.14f else 0f)
+                                brush = if (isMaterial) {
+                                    Brush.linearGradient(
+                                        colors = listOf(
+                                            themeColors.material.secondaryContainer.copy(alpha = if (active) 0.72f else 0f),
+                                            themeColors.material.secondaryContainer.copy(alpha = if (active) 0.72f else 0f)
+                                        )
                                     )
-                                ),
+                                } else {
+                                    Brush.linearGradient(
+                                        colors = listOf(
+                                            Color.White.copy(alpha = if (active) 0.18f else 0f),
+                                            accentColor.copy(alpha = if (active) 0.14f else 0f)
+                                        )
+                                    )
+                                },
                                 shape = itemShape
                             )
                             .background(
-                                brush = Brush.linearGradient(
-                                    colors = listOf(
-                                        Color.White.copy(alpha = 0.48f * highlightProgress),
-                                        Color.White.copy(alpha = 0.17f * highlightProgress),
-                                        Color(0xFFBDE5FF).copy(alpha = 0.23f * highlightProgress)
-                                    ),
-                                    start = Offset.Zero,
-                                    end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY)
-                                ),
+                                brush = if (isMaterial) {
+                                    Brush.linearGradient(
+                                        colors = listOf(
+                                            themeColors.material.secondaryContainer.copy(alpha = 0.72f * highlightProgress),
+                                            themeColors.material.secondaryContainer.copy(alpha = 0.72f * highlightProgress)
+                                        )
+                                    )
+                                } else {
+                                    Brush.linearGradient(
+                                        colors = listOf(
+                                            Color.White.copy(alpha = 0.48f * highlightProgress),
+                                            Color.White.copy(alpha = 0.17f * highlightProgress),
+                                            Color(0xFFBDE5FF).copy(alpha = 0.23f * highlightProgress)
+                                        ),
+                                        start = Offset.Zero,
+                                        end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY)
+                                    )
+                                },
                                 shape = itemShape
                             )
                             .border(
                                 width = 1.dp,
-                                brush = Brush.linearGradient(
-                                    listOf(
-                                        Color.White.copy(alpha = 0.88f * highlightProgress),
-                                        Color(0xFF98D7FF).copy(alpha = 0.42f * highlightProgress),
-                                        Color.White.copy(alpha = 0.62f * highlightProgress)
+                                brush = if (isMaterial) {
+                                    Brush.linearGradient(
+                                        listOf(
+                                            themeColors.material.outlineVariant.copy(alpha = 0.65f * highlightProgress),
+                                            themeColors.material.outlineVariant.copy(alpha = 0.65f * highlightProgress)
+                                        )
                                     )
-                                ),
+                                } else {
+                                    Brush.linearGradient(
+                                        listOf(
+                                            Color.White.copy(alpha = 0.88f * highlightProgress),
+                                            Color(0xFF98D7FF).copy(alpha = 0.42f * highlightProgress),
+                                            Color.White.copy(alpha = 0.62f * highlightProgress)
+                                        )
+                                    )
+                                },
                                 shape = itemShape
                             )
                             .semantics {

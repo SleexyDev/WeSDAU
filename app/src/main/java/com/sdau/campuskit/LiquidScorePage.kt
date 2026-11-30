@@ -8,7 +8,11 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -76,8 +80,10 @@ internal fun createScoreLiquidScrollPageView(
     pageBackgroundBitmap: Bitmap?,
     pageBackgroundScrim: Int,
     textPalette: ScheduleTextPalette,
+    modeSelectorExpanded: State<Boolean>,
     termSelectorExpanded: State<Boolean>,
     scoreUpdatesEnabled: State<Boolean>,
+    onModeClick: (android.graphics.Rect) -> Unit,
     onTermClick: (android.graphics.Rect) -> Unit,
     onScoreReminderClick: () -> Unit,
     onScoreClick: (RemoteScore) -> Unit,
@@ -89,13 +95,151 @@ internal fun createScoreLiquidScrollPageView(
         pageBackgroundBitmap = pageBackgroundBitmap,
         pageBackgroundScrim = pageBackgroundScrim,
         textPalette = textPalette,
+        modeSelectorExpanded = modeSelectorExpanded.value,
         termSelectorExpanded = termSelectorExpanded.value,
         scoreUpdatesEnabled = scoreUpdatesEnabled.value,
+        onModeClick = onModeClick,
         onTermClick = onTermClick,
         onScoreReminderClick = onScoreReminderClick,
         onScoreClick = onScoreClick,
         onExport = onExport
     )
+}
+
+internal fun createScoreModeTitleView(
+    context: Context,
+    title: String,
+    textPalette: ScheduleTextPalette,
+    expanded: State<Boolean>,
+    onClick: (android.graphics.Rect) -> Unit
+): View = composeHostView(context) {
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+        ScoreModeTitleSelector(
+            title = title,
+            expanded = expanded.value,
+            textPalette = textPalette,
+            onClick = onClick
+        )
+    }
+}
+
+@Composable
+internal fun ScoreModeTitleSelector(
+    title: String,
+    expanded: Boolean,
+    textPalette: ScheduleTextPalette,
+    onClick: (android.graphics.Rect) -> Unit
+) {
+    val textPrimary = Color(textPalette.primary)
+    val textSecondary = Color(textPalette.secondary)
+    val textShadow = scheduleTextShadow(textPalette)
+    var bounds by remember { mutableStateOf<android.graphics.Rect?>(null) }
+    val arrowRotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = tween(durationMillis = 220),
+        label = "scoreModeArrowRotation"
+    )
+    val m3Chip = CampusComposeTheme.colors.isMaterialDesign
+    val m = CampusComposeTheme.colors.material
+    Row(
+        modifier = Modifier
+            .onGloballyPositioned { coordinates ->
+                val position = coordinates.positionInWindow()
+                bounds = android.graphics.Rect(
+                    position.x.roundToInt(),
+                    position.y.roundToInt(),
+                    (position.x + coordinates.size.width).roundToInt(),
+                    (position.y + coordinates.size.height).roundToInt()
+                )
+            }
+            .clip(if (m3Chip) CircleShape else RoundedCornerShape(10.dp))
+            .then(
+                if (m3Chip) {
+                    Modifier.materialRippleClickable(
+                        rippleColor = textPrimary,
+                        role = Role.Button,
+                        onClick = { bounds?.let(onClick) }
+                    )
+                } else {
+                    Modifier.clickable(
+                        interactionSource = null,
+                        indication = null,
+                        role = Role.Button,
+                        onClick = { bounds?.let(onClick) }
+                    )
+                }
+            )
+            .padding(start = 2.dp, end = if (m3Chip) 6.dp else 8.dp, top = 2.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(if (m3Chip) 8.dp else 6.dp)
+    ) {
+        BasicText(
+            text = title,
+            style = TextStyle(
+                color = textPrimary,
+                fontSize = 28.sp,
+                fontWeight = FontWeight.Bold,
+                shadow = textShadow
+            )
+        )
+        if (m3Chip) {
+            Box(
+                modifier = Modifier
+                    .padding(top = 2.dp)
+                    .size(26.dp)
+                    .clip(CircleShape)
+                    .background(m.secondaryContainer.copy(alpha = 0.92f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Canvas(
+                    modifier = Modifier
+                        .size(16.dp)
+                        .graphicsLayer { rotationZ = arrowRotation }
+                ) {
+                    val strokeWidth = 2.0.dp.toPx()
+                    val tip = Offset(size.width * 0.5f, size.height * 0.64f)
+                    drawLine(
+                        color = m.onSecondaryContainer,
+                        start = Offset(size.width * 0.22f, size.height * 0.36f),
+                        end = tip,
+                        strokeWidth = strokeWidth,
+                        cap = StrokeCap.Round
+                    )
+                    drawLine(
+                        color = m.onSecondaryContainer,
+                        start = tip,
+                        end = Offset(size.width * 0.78f, size.height * 0.36f),
+                        strokeWidth = strokeWidth,
+                        cap = StrokeCap.Round
+                    )
+                }
+            }
+        } else {
+            Canvas(
+                modifier = Modifier
+                    .padding(top = 2.dp)
+                    .size(18.dp)
+                    .graphicsLayer { rotationZ = arrowRotation }
+            ) {
+                val strokeWidth = 2.2.dp.toPx()
+                val tip = Offset(size.width * 0.5f, size.height * 0.64f)
+                drawLine(
+                    color = textSecondary,
+                    start = Offset(size.width * 0.22f, size.height * 0.36f),
+                    end = tip,
+                    strokeWidth = strokeWidth,
+                    cap = StrokeCap.Round
+                )
+                drawLine(
+                    color = textSecondary,
+                    start = tip,
+                    end = Offset(size.width * 0.78f, size.height * 0.36f),
+                    strokeWidth = strokeWidth,
+                    cap = StrokeCap.Round
+                )
+            }
+        }
+    }
 }
 
 internal fun createScoreReminderButtonView(
@@ -121,6 +265,16 @@ internal fun createScoreTermSelectorView(
     onTermClick: (android.graphics.Rect) -> Unit
 ): View = composeHostView(context) {
     val themeColors = CampusComposeTheme.colors
+    if (themeColors.isMaterialDesign) {
+        ScoreTermSelector(
+            term = term,
+            backdrop = null,
+            expanded = termSelectorExpanded.value,
+            textPalette = textPalette,
+            onClick = onTermClick
+        )
+        return@composeHostView
+    }
     val backdrop = rememberLayerBackdrop()
     val pageBackgroundImage = remember(pageBackgroundBitmap) {
         pageBackgroundBitmap?.asImageBitmap()
@@ -155,7 +309,7 @@ internal fun createScoreTermSelectorView(
 @Composable
 private fun ScoreTermSelector(
     term: String,
-    backdrop: Backdrop,
+    backdrop: Backdrop?,
     expanded: Boolean,
     textPalette: ScheduleTextPalette,
     onClick: (android.graphics.Rect) -> Unit
@@ -172,6 +326,48 @@ private fun ScoreTermSelector(
         label = "scoreTermArrowRotation"
     )
 
+    val m3Chip = themeColors.isMaterialDesign
+    val m = themeColors.material
+    val m3ContainerColor = if (expanded) {
+        m.primaryContainer
+    } else {
+        m.secondaryContainer.copy(alpha = 0.96f)
+    }
+    val m3ContentColor = if (expanded) m.onPrimaryContainer else m.onSecondaryContainer
+    val chipTextPrimary = if (m3Chip) m3ContentColor else textPrimary
+    val chipTextSecondary = if (m3Chip) m3ContentColor else textSecondary
+    val chipTextShadow = if (m3Chip) null else textShadow
+    val selectorModifier = if (m3Chip) {
+        Modifier
+            .clip(CircleShape)
+            .background(m3ContainerColor, CircleShape)
+    } else if (backdrop != null) {
+        Modifier.drawBackdrop(
+            backdrop = backdrop,
+            shape = { RoundedRectangle(14.dp) },
+            effects = {
+                vibrancy()
+                if (themeColors.isDark) {
+                    colorControls(brightness = 0f, saturation = 0.54f)
+                }
+                blur(4.dp.toPx())
+                lens(8.dp.toPx(), 16.dp.toPx())
+            },
+            shadow = null,
+            highlight = {
+                Highlight.Default.copy(alpha = if (themeColors.isDark) 0.10f else 0.46f)
+            },
+            onDrawSurface = {
+                drawRect(
+                    if (themeColors.isDark) Color.White.copy(alpha = 0.08f)
+                    else Color.White.copy(alpha = 0.16f)
+                )
+            }
+        )
+    } else {
+        Modifier
+    }
+
     Row(
         Modifier
             .onGloballyPositioned { coordinates ->
@@ -183,45 +379,43 @@ private fun ScoreTermSelector(
                     (position.y + coordinates.size.height).roundToInt()
                 )
             }
-            .drawBackdrop(
-                backdrop = backdrop,
-                shape = { RoundedRectangle(14.dp) },
-                effects = {
-                    vibrancy()
-                    if (themeColors.isDark) {
-                        colorControls(brightness = 0f, saturation = 0.54f)
-                    }
-                    blur(4.dp.toPx())
-                    lens(8.dp.toPx(), 16.dp.toPx())
-                },
-                shadow = null,
-                highlight = {
-                    Highlight.Default.copy(alpha = if (themeColors.isDark) 0.10f else 0.46f)
-                },
-                onDrawSurface = {
-                    drawRect(
-                        if (themeColors.isDark) Color.White.copy(alpha = 0.08f)
-                        else Color.White.copy(alpha = 0.16f)
+            .then(selectorModifier)
+            .then(
+                if (m3Chip) {
+                    Modifier.materialRippleClickable(
+                        rippleColor = chipTextPrimary,
+                        role = Role.Button,
+                        onClick = { bounds?.let(onClick) }
+                    )
+                } else {
+                    Modifier.clickable(
+                        interactionSource = null,
+                        indication = null,
+                        role = Role.Button,
+                        onClick = { bounds?.let(onClick) }
                     )
                 }
             )
-            .clickable(
-                interactionSource = null,
-                indication = null,
-                role = Role.Button,
-                onClick = { bounds?.let(onClick) }
-            )
-            .heightIn(min = 36.dp)
-            .padding(start = 11.dp, top = 8.dp, end = 9.dp, bottom = 8.dp),
+            .then(
+                if (m3Chip) {
+                    Modifier
+                        .height(40.dp)
+                        .padding(start = 14.dp, end = 10.dp)
+                } else {
+                    Modifier
+                        .heightIn(min = 36.dp)
+                        .padding(start = 11.dp, top = 8.dp, end = 9.dp, bottom = 8.dp)
+                }
+            ),
         verticalAlignment = Alignment.CenterVertically
     ) {
         BasicText(
             term,
             style = TextStyle(
-                color = textPrimary,
-                fontSize = 12.sp,
-                fontWeight = termFontWeight,
-                shadow = textShadow
+                color = chipTextPrimary,
+                fontSize = if (m3Chip) 13.sp else 12.sp,
+                fontWeight = if (m3Chip) FontWeight.SemiBold else termFontWeight,
+                shadow = chipTextShadow
             )
         )
         Canvas(
@@ -233,14 +427,14 @@ private fun ScoreTermSelector(
             val strokeWidth = 1.8.dp.toPx()
             val center = Offset(size.width * 0.5f, size.height * 0.62f)
             drawLine(
-                color = textSecondary,
+                color = chipTextSecondary,
                 start = Offset(size.width * 0.20f, size.height * 0.36f),
                 end = center,
                 strokeWidth = strokeWidth,
                 cap = StrokeCap.Round
             )
             drawLine(
-                color = textSecondary,
+                color = chipTextSecondary,
                 start = center,
                 end = Offset(size.width * 0.80f, size.height * 0.36f),
                 strokeWidth = strokeWidth,
@@ -257,8 +451,10 @@ private fun ScoreLiquidScrollPage(
     pageBackgroundBitmap: Bitmap?,
     pageBackgroundScrim: Int,
     textPalette: ScheduleTextPalette,
+    modeSelectorExpanded: Boolean,
     termSelectorExpanded: Boolean,
     scoreUpdatesEnabled: Boolean,
+    onModeClick: (android.graphics.Rect) -> Unit,
     onTermClick: (android.graphics.Rect) -> Unit,
     onScoreReminderClick: () -> Unit,
     onScoreClick: (RemoteScore) -> Unit,
@@ -275,6 +471,11 @@ private fun ScoreLiquidScrollPage(
     val textSecondary = Color(textPalette.secondary)
     val textShadow = scheduleTextShadow(textPalette)
     val pageGradient = Brush.linearGradient(themeColors.pageGradient)
+    val isMaterial = themeColors.isMaterialDesign
+    val hasCustomWallpaper = pageBackgroundImage != null
+    val cardTextPrimary = if (isMaterial) themeColors.material.onSurface else textPrimary
+    val cardTextSecondary = if (isMaterial) themeColors.material.onSurfaceVariant else textSecondary
+    val cardTextShadow = if (isMaterial) null else textShadow
     Box(Modifier.fillMaxSize()) {
         // This is the actual source sampled by every card and by the export button.
         PageAlignedBackdropSource(
@@ -297,14 +498,11 @@ private fun ScoreLiquidScrollPage(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    BasicText(
-                        "成绩",
-                        style = TextStyle(
-                            color = textPrimary,
-                            fontSize = 28.sp,
-                            fontWeight = FontWeight.Bold,
-                            shadow = textShadow
-                        )
+                    ScoreModeTitleSelector(
+                        title = "成绩",
+                        expanded = modeSelectorExpanded,
+                        textPalette = textPalette,
+                        onClick = onModeClick
                     )
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(7.dp),
@@ -327,29 +525,52 @@ private fun ScoreLiquidScrollPage(
             }
 
             item(key = "score_summary") {
+                val summaryBorderColor = themeColors.material.outlineVariant.copy(
+                    alpha = if (themeColors.isDark) 0.65f else 0.80f
+                )
+                val summaryLabelColor = if (isMaterial) {
+                    themeColors.material.onSurface.copy(
+                        alpha = if (themeColors.isDark) 0.84f else 0.80f
+                    )
+                } else {
+                    cardTextSecondary
+                }
                 Row(
                     Modifier
                         .fillMaxWidth()
                         .padding(bottom = 8.dp)
-                        .drawBackdrop(
-                            backdrop = backdrop,
-                            shape = { RoundedRectangle(24.dp) },
-                            effects = {
-                                vibrancy()
-                                if (themeColors.isDark) {
-                                    colorControls(brightness = 0f, saturation = 0.54f)
-                                }
-                                blur(5.dp.toPx())
-                                lens(12.dp.toPx(), 24.dp.toPx())
-                            },
-                            shadow = null,
-                            highlight = {
-                                Highlight.Default.copy(alpha = if (themeColors.isDark) 0.10f else 0.50f)
-                            },
-                            onDrawSurface = {
-                                drawRect(
-                                    if (themeColors.isDark) themeColors.glassSurface
-                                    else Color.White.copy(alpha = 0.18f)
+                        .then(
+                            if (isMaterial) {
+                                Modifier.materialSurface(
+                                    shape = RoundedCornerShape(24.dp),
+                                    level = MaterialSurfaceLevel.LOWEST,
+                                    border = true,
+                                    borderColor = summaryBorderColor,
+                                    elevationDp = if (themeColors.isDark) 0.dp else 2.dp,
+                                    translucentOverWallpaper = false
+                                )
+                            } else {
+                                Modifier.drawBackdrop(
+                                    backdrop = backdrop,
+                                    shape = { RoundedRectangle(24.dp) },
+                                    effects = {
+                                        vibrancy()
+                                        if (themeColors.isDark) {
+                                            colorControls(brightness = 0f, saturation = 0.54f)
+                                        }
+                                        blur(5.dp.toPx())
+                                        lens(12.dp.toPx(), 24.dp.toPx())
+                                    },
+                                    shadow = null,
+                                    highlight = {
+                                        Highlight.Default.copy(alpha = if (themeColors.isDark) 0.10f else 0.50f)
+                                    },
+                                    onDrawSurface = {
+                                        drawRect(
+                                            if (themeColors.isDark) themeColors.glassSurface
+                                            else Color.White.copy(alpha = 0.18f)
+                                        )
+                                    }
                                 )
                             }
                         )
@@ -360,28 +581,47 @@ private fun ScoreLiquidScrollPage(
                         label = "平均成绩",
                         value = result.averageScore,
                         valueColor = Color(0xFFF56C7E),
-                        textSecondary = textSecondary,
+                        textSecondary = summaryLabelColor,
                         secondaryFontWeight = secondaryFontWeight,
-                        secondaryShadow = textShadow,
-                        valueFontWeight = scoreMetricFontWeight
+                        secondaryShadow = cardTextShadow,
+                        valueFontWeight = scoreMetricFontWeight,
+                        isMaterial = isMaterial
                     )
+                    if (isMaterial) {
+                        Box(
+                            Modifier
+                                .width(1.dp)
+                                .height(30.dp)
+                                .background(themeColors.material.outlineVariant.copy(alpha = 0.55f))
+                        )
+                    }
                     ScoreMetric(
                         label = "平均绩点",
                         value = result.averageCreditGpa,
                         valueColor = Color(0xFF838CC7),
-                        textSecondary = textSecondary,
+                        textSecondary = summaryLabelColor,
                         secondaryFontWeight = secondaryFontWeight,
-                        secondaryShadow = textShadow,
-                        valueFontWeight = scoreMetricFontWeight
+                        secondaryShadow = cardTextShadow,
+                        valueFontWeight = scoreMetricFontWeight,
+                        isMaterial = isMaterial
                     )
+                    if (isMaterial) {
+                        Box(
+                            Modifier
+                                .width(1.dp)
+                                .height(30.dp)
+                                .background(themeColors.material.outlineVariant.copy(alpha = 0.55f))
+                        )
+                    }
                     ScoreMetric(
                         label = "总学分",
                         value = result.totalCredits,
                         valueColor = if (themeColors.isDark) Color(0xFF8EA4FF) else Color(0xFF324099),
-                        textSecondary = textSecondary,
+                        textSecondary = summaryLabelColor,
                         secondaryFontWeight = secondaryFontWeight,
-                        secondaryShadow = textShadow,
-                        valueFontWeight = scoreMetricFontWeight
+                        secondaryShadow = cardTextShadow,
+                        valueFontWeight = scoreMetricFontWeight,
+                        isMaterial = isMaterial
                     )
                 }
             }
@@ -392,32 +632,55 @@ private fun ScoreLiquidScrollPage(
                     record.scoreRecordId.ifBlank { "${index}_${record.courseCode}_${record.courseName}" }
                 }
             ) { index, record ->
+                val resolvedScoreColor = Color(scoreColors.getOrElse(index) { 0xFF324099.toInt() })
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .drawBackdrop(
-                            backdrop = backdrop,
-                            shape = { RoundedRectangle(20.dp) },
-                            effects = {
-                                vibrancy()
-                                if (themeColors.isDark) {
-                                    colorControls(brightness = 0f, saturation = 0.54f)
-                                }
-                                lens(16.dp.toPx(), 32.dp.toPx())
-                            },
-                            shadow = null,
-                            highlight = {
-                                Highlight.Default.copy(alpha = if (themeColors.isDark) 0.10f else 0.42f)
-                            },
-                            onDrawSurface = {
-                                if (themeColors.isDark) drawRect(themeColors.glassSurface)
+                        .then(
+                            if (isMaterial) {
+                                Modifier.materialSurface(
+                                    shape = RoundedCornerShape(18.dp),
+                                    level = MaterialSurfaceLevel.LOW,
+                                    border = true,
+                                    elevationDp = 0.dp,
+                                    translucentOverWallpaper = hasCustomWallpaper
+                                )
+                            } else {
+                                Modifier.drawBackdrop(
+                                    backdrop = backdrop,
+                                    shape = { RoundedRectangle(20.dp) },
+                                    effects = {
+                                        vibrancy()
+                                        if (themeColors.isDark) {
+                                            colorControls(brightness = 0f, saturation = 0.54f)
+                                        }
+                                        lens(16.dp.toPx(), 32.dp.toPx())
+                                    },
+                                    shadow = null,
+                                    highlight = {
+                                        Highlight.Default.copy(alpha = if (themeColors.isDark) 0.10f else 0.42f)
+                                    },
+                                    onDrawSurface = {
+                                        if (themeColors.isDark) drawRect(themeColors.glassSurface)
+                                    }
+                                )
                             }
                         )
-                        .clickable(
-                            interactionSource = null,
-                            indication = null,
-                            role = Role.Button,
-                            onClick = { onScoreClick(record) }
+                        .then(
+                            if (isMaterial) {
+                                Modifier.materialRippleClickable(
+                                    rippleColor = cardTextPrimary,
+                                    role = Role.Button,
+                                    onClick = { onScoreClick(record) }
+                                )
+                            } else {
+                                Modifier.clickable(
+                                    interactionSource = null,
+                                    indication = null,
+                                    role = Role.Button,
+                                    onClick = { onScoreClick(record) }
+                                )
+                            }
                         )
                         .padding(horizontal = 17.dp, vertical = 15.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -427,10 +690,10 @@ private fun ScoreLiquidScrollPage(
                             record.courseName.ifBlank { "未命名课程" },
                             modifier = Modifier.padding(bottom = 7.dp),
                             style = TextStyle(
-                                color = textPrimary,
+                                color = cardTextPrimary,
                                 fontSize = 16.sp,
                                 fontWeight = FontWeight.Bold,
-                                shadow = textShadow
+                                shadow = cardTextShadow
                             )
                         )
                         val details = buildList {
@@ -440,22 +703,23 @@ private fun ScoreLiquidScrollPage(
                         BasicText(
                             details.ifBlank { "课程成绩" },
                             style = TextStyle(
-                                color = textSecondary,
+                                color = cardTextSecondary,
                                 fontSize = 12.sp,
                                 fontWeight = secondaryFontWeight,
-                                shadow = textShadow
+                                shadow = cardTextShadow
                             )
                         )
                     }
                     Box(
-                        Modifier.size(width = 58.dp, height = 48.dp),
-                        contentAlignment = Alignment.Center
+                        Modifier
+                            .size(width = 52.dp, height = 46.dp),
+                        contentAlignment = Alignment.CenterEnd
                     ) {
                         BasicText(
                             record.score.ifBlank { "-" },
                             style = TextStyle(
-                                Color(scoreColors.getOrElse(index) { 0xFF324099.toInt() }),
-                                22.sp,
+                                resolvedScoreColor,
+                                21.sp,
                                 scoreMetricFontWeight
                             )
                         )
@@ -484,23 +748,63 @@ private fun ScoreReminderButton(
     modifier: Modifier = Modifier
 ) {
     val themeColors = CampusComposeTheme.colors
+    val isMaterial = themeColors.isMaterialDesign
+    val m = themeColors.material
+    val m3BgModifier = if (isMaterial) {
+        if (enabled) {
+            Modifier.background(m.primaryContainer, CircleShape)
+        } else {
+            Modifier
+                .background(m.surfaceContainerHigh.copy(alpha = 0.96f), CircleShape)
+                .border(
+                    1.dp,
+                    m.outlineVariant.copy(alpha = if (themeColors.isDark) 0.55f else 0.72f),
+                    CircleShape
+                )
+        }
+    } else {
+        Modifier
+    }
+    val rippleTint = when {
+        isMaterial && enabled -> m.onPrimaryContainer
+        isMaterial -> m.onSurfaceVariant
+        else -> m.onSurface
+    }
     Row(
         modifier
-            .clickable(
-                interactionSource = null,
-                indication = null,
-                role = Role.Button,
-                onClick = onClick
-            )
-            .size(38.dp),
+            .size(if (isMaterial) 40.dp else 38.dp)
+            .clip(CircleShape)
+            .then(m3BgModifier)
+            .then(
+                if (isMaterial) {
+                    Modifier.materialRippleClickable(
+                        rippleColor = rippleTint,
+                        role = Role.Button,
+                        onClick = onClick
+                    )
+                } else {
+                    Modifier.clickable(
+                        interactionSource = null,
+                        indication = null,
+                        role = Role.Button,
+                        onClick = onClick
+                    )
+                }
+            ),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Image(
-            painter = painterResource(R.drawable.ic_push_on),
+            painter = painterResource(if (enabled) R.drawable.ic_push_on else R.drawable.ic_push_off),
             contentDescription = if (enabled) "成绩更新提醒已开启" else "成绩更新提醒已关闭",
-            modifier = Modifier.size(22.dp),
-            colorFilter = ColorFilter.tint(themeColors.accent)
+            modifier = Modifier.size(20.dp),
+            colorFilter = ColorFilter.tint(
+                when {
+                    isMaterial && enabled -> m.onPrimaryContainer
+                    isMaterial -> m.onSurfaceVariant
+                    else -> themeColors.accent
+                }
+            )
         )
     }
 }
@@ -513,7 +817,8 @@ private fun androidx.compose.foundation.layout.RowScope.ScoreMetric(
     textSecondary: Color,
     secondaryFontWeight: FontWeight,
     secondaryShadow: Shadow?,
-    valueFontWeight: FontWeight
+    valueFontWeight: FontWeight,
+    isMaterial: Boolean = false
 ) {
     Column(
         Modifier.weight(1f),
@@ -522,14 +827,18 @@ private fun androidx.compose.foundation.layout.RowScope.ScoreMetric(
         BasicText(
             value.ifBlank { "-" },
             modifier = Modifier.padding(bottom = 5.dp),
-            style = TextStyle(valueColor, 21.sp, valueFontWeight)
+            style = TextStyle(
+                color = valueColor,
+                fontSize = if (isMaterial) 23.sp else 21.sp,
+                fontWeight = if (isMaterial) FontWeight.ExtraBold else valueFontWeight
+            )
         )
         BasicText(
             label,
             style = TextStyle(
                 color = textSecondary,
-                fontSize = 11.sp,
-                fontWeight = secondaryFontWeight,
+                fontSize = if (isMaterial) 12.sp else 11.sp,
+                fontWeight = if (isMaterial) FontWeight.SemiBold else secondaryFontWeight,
                 shadow = secondaryShadow
             )
         )
@@ -554,10 +863,39 @@ private fun SurfaceLiquidExportButton(
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed) 1.07f else 1f,
-        animationSpec = spring(dampingRatio = 0.62f, stiffness = 420f),
+        targetValue = if (pressed) 1.05f else 1f,
+        animationSpec = spring(dampingRatio = 0.65f, stiffness = 420f),
         label = "scoreExportLiquidScale"
     )
+    if (themeColors.isMaterialDesign) {
+        val m = themeColors.material
+        val fabShape = RoundedCornerShape(16.dp)
+        Box(
+            Modifier
+                .size(56.dp)
+                .shadow(6.dp, fabShape, ambientColor = themeColors.shadow, spotColor = themeColors.shadow)
+                .clip(fabShape)
+                .background(m.primaryContainer, fabShape)
+                .materialRippleClickable(
+                    rippleColor = m.onPrimaryContainer,
+                    role = Role.Button,
+                    onClick = onClick
+                )
+                .semantics { contentDescription = "保存成绩图片" },
+            contentAlignment = Alignment.Center
+        ) {
+            Canvas(Modifier.size(24.dp)) {
+                val color = m.onPrimaryContainer
+                val stroke = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round)
+                val cx = size.width / 2f
+                drawLine(color, Offset(cx, size.height * 0.13f), Offset(cx, size.height * 0.62f), stroke.width, stroke.cap)
+                drawLine(color, Offset(cx, size.height * 0.62f), Offset(size.width * 0.31f, size.height * 0.43f), stroke.width, stroke.cap)
+                drawLine(color, Offset(cx, size.height * 0.62f), Offset(size.width * 0.69f, size.height * 0.43f), stroke.width, stroke.cap)
+                drawLine(color, Offset(size.width * 0.20f, size.height * 0.84f), Offset(size.width * 0.80f, size.height * 0.84f), stroke.width, stroke.cap)
+            }
+        }
+        return
+    }
     Box(
         Modifier
             .size(56.dp)

@@ -3,9 +3,16 @@ package com.sdau.campuskit
 import android.content.Context
 import android.graphics.Bitmap
 import android.os.SystemClock
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.widget.FrameLayout
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.EaseOut
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -15,18 +22,25 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.MutatorMutex
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
@@ -40,6 +54,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -57,6 +72,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -124,6 +140,7 @@ import com.kyant.backdrop.shadow.InnerShadow
 import com.kyant.backdrop.shadow.Shadow
 import com.kyant.shapes.Capsule
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.drop
@@ -140,12 +157,14 @@ internal fun createCampusLiquidBottomTabsView(
     initialIndex: Int,
     pageBackgroundBitmap: Bitmap?,
     pageBackgroundScrim: Int,
+    hasTrailingAction: Boolean = true,
     onTabSelected: (Int, View) -> Unit
 ): CampusLiquidBottomTabsView = CampusLiquidBottomTabsView(
     context = context,
     initialIndex = initialIndex,
     pageBackgroundBitmap = pageBackgroundBitmap,
     pageBackgroundScrim = pageBackgroundScrim,
+    hasTrailingAction = hasTrailingAction,
     onTabSelected = onTabSelected
 )
 
@@ -154,20 +173,39 @@ internal class CampusLiquidBottomTabsView(
     initialIndex: Int,
     pageBackgroundBitmap: Bitmap?,
     pageBackgroundScrim: Int,
+    private val hasTrailingAction: Boolean = true,
     private val onTabSelected: (Int, View) -> Unit
 ) : FrameLayout(context) {
     private var backgroundBitmapState by mutableStateOf(pageBackgroundBitmap)
     private var backgroundScrimState by mutableIntStateOf(pageBackgroundScrim)
     private var backgroundCropState by mutableStateOf<BackgroundCropSpec?>(null)
     private var selectedIndexState by mutableIntStateOf(initialIndex.coerceIn(0, 3))
+    private var compactModeState by mutableStateOf(false)
+    private var reselectPulseTokenState by mutableIntStateOf(0)
 
     init {
+        clipChildren = false
+        clipToPadding = false
         setBackgroundColor(android.graphics.Color.TRANSPARENT)
         val composeView = ComposeView(context).apply {
+            clipChildren = false
+            clipToPadding = false
             setBackgroundColor(android.graphics.Color.TRANSPARENT)
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
             setCampusContent {
                 val themeColors = CampusComposeTheme.colors
+                if (themeColors.isMaterialDesign) {
+                    MaterialBottomNavigationBar(
+                        selectedIndex = selectedIndexState,
+                        onTabSelected = { index ->
+                            selectedIndexState = index
+                            post {
+                                onTabSelected(index, this@CampusLiquidBottomTabsView)
+                            }
+                        }
+                    )
+                    return@setCampusContent
+                }
                 var hostOffsetInPage by remember { mutableStateOf(Offset.Zero) }
                 var pageSize by remember { mutableStateOf(IntSize.Zero) }
                 val pageBackgroundBitmap = backgroundBitmapState
@@ -194,7 +232,7 @@ internal class CampusLiquidBottomTabsView(
                     )
                 }
 
-                Box(
+                BoxWithConstraints(
                     Modifier
                         .fillMaxSize()
                         .onGloballyPositioned {
@@ -212,9 +250,87 @@ internal class CampusLiquidBottomTabsView(
                             if (hostOffsetInPage != nextOffset) hostOffsetInPage = nextOffset
                             if (pageSize != nextSize) pageSize = nextSize
                         },
-                    contentAlignment = Alignment.BottomCenter
+                    contentAlignment = Alignment.BottomStart
                 ) {
-                    Box(Modifier.padding(bottom = 18.dp)) {
+                    val barHeight = 64.dp
+                    val indicatorHeight = 56.dp
+                    val trailingCircleSize = 64.dp
+                    val trailingGap = 12.dp
+                    val fullCapsuleWidth = if (hasTrailingAction) {
+                        (maxWidth - 20.dp * 2 - trailingGap - trailingCircleSize)
+                            .coerceIn(240.dp, 292.dp)
+                    } else {
+                        (maxWidth - 28.dp * 2).coerceIn(240.dp, 296.dp)
+                    }
+                    val sideMargin = if (hasTrailingAction) {
+                        ((maxWidth - (fullCapsuleWidth + trailingGap + trailingCircleSize)) / 2f)
+                            .coerceAtLeast(16.dp)
+                    } else {
+                        ((maxWidth - fullCapsuleWidth) / 2f).coerceAtLeast(20.dp)
+                    }
+                    val compactLeftMargin = sideMargin.coerceAtMost(20.dp)
+                    val maxSafeCompactWidth = (
+                        maxWidth -
+                            (sideMargin + trailingCircleSize / 2f) -
+                            84.dp -
+                            23.dp -
+                            compactLeftMargin -
+                            10.dp
+                        ).coerceAtLeast(168.dp)
+                    val compactCapsuleWidth = minOf(220.dp, maxSafeCompactWidth)
+                    val compactTabWidth = (compactCapsuleWidth - 8.dp) / 4f
+                    // 保持与未展开态（56/71 ≈ 0.78）一致的扁胶囊宽高比，避免展开后变成正圆大球挤占相邻图标。
+                    val compactIndicatorHeight = minOf(44.dp, compactTabWidth * 0.78f)
+                    val compactBarHeight = compactIndicatorHeight + 8.dp
+                    // 收起（弧形菜单展开）：先让左侧快速收缩让位；
+                    // 展开（弧形菜单褪去）：等待弧形气泡收起后再流畅展开详细栏。
+                    val compactTarget = if (compactModeState && hasTrailingAction) 1f else 0f
+                    val compactProgress by animateFloatAsState(
+                        targetValue = compactTarget,
+                        animationSpec = tween(
+                            durationMillis = if (compactTarget > 0.5f) 240 else 320,
+                            delayMillis = if (compactTarget > 0.5f) 0 else 130,
+                            easing = FastOutSlowInEasing
+                        ),
+                        label = "bottomTabsCompact"
+                    )
+                    val animatedWidth = androidx.compose.ui.unit.lerp(
+                        fullCapsuleWidth,
+                        compactCapsuleWidth,
+                        compactProgress
+                    )
+                    val animatedBarHeight = androidx.compose.ui.unit.lerp(
+                        barHeight,
+                        compactBarHeight,
+                        compactProgress
+                    )
+                    val animatedIndicatorHeight = androidx.compose.ui.unit.lerp(
+                        indicatorHeight,
+                        compactIndicatorHeight,
+                        compactProgress
+                    )
+                    val animatedStartPadding = androidx.compose.ui.unit.lerp(
+                        sideMargin,
+                        compactLeftMargin,
+                        compactProgress
+                    )
+                    val animatedBottomPadding = 16.dp + (barHeight - animatedBarHeight) / 2f
+                    val iconSize = androidx.compose.ui.unit.lerp(22.dp, 20.dp, compactProgress)
+                    val labelAlpha = (1f - compactProgress * 2.2f).coerceIn(0f, 1f)
+                    val labelHeight = androidx.compose.ui.unit.lerp(15.dp, 0.dp, compactProgress)
+
+                    val labels = remember { listOf("课表", "考试", "成绩", "空教室") }
+                    val tabTextColor = if (themeColors.isDark) {
+                        Color.White.copy(alpha = 0.94f)
+                    } else {
+                        themeColors.primaryText
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(start = animatedStartPadding, bottom = animatedBottomPadding),
+                        contentAlignment = Alignment.BottomStart
+                    ) {
                         LiquidBottomTabs(
                             selectedTabIndex = { selectedIndexState },
                             onTabSelected = { index ->
@@ -223,24 +339,57 @@ internal class CampusLiquidBottomTabsView(
                             },
                             backdrop = backdrop,
                             tabsCount = 4,
-                            containerHeight = 54.dp,
-                            indicatorHeight = 46.dp,
-                            indicatorInset = if (themeColors.isDark) 1.dp else 0.dp,
-                            indicatorOutset = 1.dp,
-                            containerSurfaceAlpha = 0.34f,
+                            containerHeight = animatedBarHeight,
+                            indicatorHeight = animatedIndicatorHeight,
+                            reselectPulseToken = reselectPulseTokenState,
+                            pressedScale = 78f / 56f,
+                            contentPressedScale = 1.2f,
+                            indicatorLensHorizontal = 10.dp,
+                            indicatorLensVertical = 14.dp,
+                            indicatorChromaticAberration = true,
+                            indicatorShadowEnabled = true,
+                            indicatorInset = 0.dp,
+                            indicatorOutset = 0.dp,
+                            referenceStyle = false,
+                            containerSurfaceAlpha = if (themeColors.isDark) 0.40f else 0.36f,
+                            restingIndicatorAlpha = if (themeColors.isDark) 0.12f else 0.10f,
                             modifier = Modifier
-                                .width(216.dp)
-                                .height(54.dp)
+                                .width(animatedWidth)
+                                .height(animatedBarHeight)
                         ) {
-                            repeat(4) { index ->
+                            labels.forEachIndexed { index, label ->
                                 LiquidBottomTab(
                                     onClick = {
                                         if (selectedIndexState == index) {
+                                            reselectPulseTokenState += 1
                                             onTabSelected(index, this@CampusLiquidBottomTabsView)
-                                        } else selectedIndexState = index
+                                        } else {
+                                            selectedIndexState = index
+                                        }
                                     }
                                 ) {
-                                    LegacyNavigationIcon(index)
+                                    LegacyNavigationIcon(
+                                        index = index,
+                                        color = tabTextColor,
+                                        iconSize = iconSize
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .height(labelHeight)
+                                            .graphicsLayer { alpha = labelAlpha },
+                                        contentAlignment = Alignment.BottomCenter
+                                    ) {
+                                        BasicText(
+                                            text = label,
+                                            style = TextStyle(
+                                                color = tabTextColor,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Medium
+                                            ),
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -249,6 +398,11 @@ internal class CampusLiquidBottomTabsView(
             }
         }
         addView(composeView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+    }
+
+    fun setCompactMode(compact: Boolean) {
+        if (compactModeState == compact) return
+        compactModeState = compact
     }
 
     fun updatePageBackground(
@@ -271,21 +425,21 @@ internal fun createCampusRadialSwitcherView(
     pageBackgroundBitmap: Bitmap?,
     pageBackgroundScrim: Int,
     onInteractionChanged: (Boolean) -> Unit = {},
+    onAnchorLongPress10s: () -> Unit = {},
     onActionSelected: (CampusRadialQuickAction) -> Unit
 ): CampusRadialSwitcherView = CampusRadialSwitcherView(
     context = context,
     pageBackgroundBitmap = pageBackgroundBitmap,
     pageBackgroundScrim = pageBackgroundScrim,
     onInteractionChanged = onInteractionChanged,
+    onAnchorLongPress10s = onAnchorLongPress10s,
     onActionSelected = onActionSelected
 )
 
 internal enum class CampusRadialQuickAction {
     TRAINING_PLAN,
-    GRADE_EXAM,
     LIBRARY_RESERVATION,
-    SMART_LOCK,
-    DORM_ELECTRICITY
+    SMART_LOCK
 }
 
 /**
@@ -298,6 +452,7 @@ internal class CampusRadialSwitcherView(
     pageBackgroundBitmap: Bitmap?,
     pageBackgroundScrim: Int,
     private val onInteractionChanged: (Boolean) -> Unit,
+    private val onAnchorLongPress10s: () -> Unit = {},
     private val onActionSelected: (CampusRadialQuickAction) -> Unit
 ) : FrameLayout(context) {
     private var backgroundBitmapState by mutableStateOf(pageBackgroundBitmap)
@@ -305,12 +460,27 @@ internal class CampusRadialSwitcherView(
     private var backgroundCropState by mutableStateOf<BackgroundCropSpec?>(null)
     private var radialGestureActive = false
     private var radialMenuExpanded by mutableStateOf(false)
+    private var collapseTriggerState by mutableIntStateOf(0)
     private var interactionVisible = false
 
     private val anchorDiameterPx: Float
-        get() = 56f * resources.displayMetrics.density
-    private val anchorMarginPx: Float
+        get() = (if (CampusThemeController.isMaterialDesign) 56f else 64f) * resources.displayMetrics.density
+    private val anchorRightMarginPx: Float
+        get() {
+            val density = resources.displayMetrics.density
+            if (CampusThemeController.isMaterialDesign) return 16f * density
+            val parentWidthDp = ((parent as? View)?.width?.takeIf { it > 0 }
+                ?: resources.displayMetrics.widthPixels) / density
+            val capsuleW = (parentWidthDp - 40f - 12f - 64f).coerceIn(240f, 292f)
+            return (((parentWidthDp - (capsuleW + 12f + 64f)) / 2f).coerceAtLeast(16f)) * density
+        }
+    private val anchorBottomMarginPx: Float
         get() = 16f * resources.displayMetrics.density
+
+    fun collapseIfExpanded() {
+        if (!radialMenuExpanded) return
+        collapseTriggerState += 1
+    }
 
     init {
         clipChildren = false
@@ -323,6 +493,21 @@ internal class CampusRadialSwitcherView(
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
             setCampusContent {
                 val themeColors = CampusComposeTheme.colors
+                if (themeColors.isMaterialDesign) {
+                    MaterialSpeedDialFab(
+                        expanded = radialMenuExpanded,
+                        onExpandedChange = { next ->
+                            radialMenuExpanded = next
+                            updateInteractionVisible(next)
+                        },
+                        onActionSelected = { action ->
+                            radialMenuExpanded = false
+                            updateInteractionVisible(false)
+                            onActionSelected(action)
+                        }
+                    )
+                    return@setCampusContent
+                }
                 val density = LocalDensity.current
                 var hostOffsetInPage by remember { mutableStateOf(Offset.Zero) }
                 var pageSize by remember { mutableStateOf(IntSize.Zero) }
@@ -332,9 +517,6 @@ internal class CampusRadialSwitcherView(
                 var dragExpansion by remember { mutableFloatStateOf(0f) }
                 var gestureStartPosition by remember { mutableStateOf(Offset.Zero) }
                 var gestureStartedExpanded by remember { mutableStateOf(false) }
-                var gestureStartedWithVisibleAnchor by remember { mutableStateOf(false) }
-                var anchorVisible by remember { mutableStateOf(false) }
-                var anchorVisibilityToken by remember { mutableIntStateOf(0) }
                 var radialAutoCloseToken by remember { mutableIntStateOf(0) }
                 var hoveredAction by remember {
                     mutableStateOf<CampusRadialQuickAction?>(null)
@@ -344,37 +526,7 @@ internal class CampusRadialSwitcherView(
                 } else {
                     releasedExpansion.value
                 }
-                val anchorTargetAlpha = if (
-                    anchorVisible || radialDragging || radialMenuExpanded ||
-                    expansionProgress > 0.01f
-                ) {
-                    1f
-                } else {
-                    0f
-                }
-                val anchorAlpha by animateFloatAsState(
-                    targetValue = anchorTargetAlpha,
-                    animationSpec = if (anchorTargetAlpha > 0f) {
-                        tween(durationMillis = 140)
-                    } else {
-                        tween(durationMillis = 850, easing = EaseOut)
-                    },
-                    label = "radialSwitcherAnchorAlpha"
-                )
-                LaunchedEffect(
-                    anchorVisible,
-                    anchorVisibilityToken,
-                    radialDragging,
-                    radialMenuExpanded
-                ) {
-                    if (anchorVisible && !radialDragging && !radialMenuExpanded) {
-                        // A first tap only reveals the gear briefly. That avoids it sitting
-                        // over the bottom tabs for too long while preserving a second-tap
-                        // affordance for opening the radial menu.
-                        delay(900L)
-                        anchorVisible = false
-                    }
-                }
+                val anchorAlpha = 1f
                 LaunchedEffect(Unit) {
                     // Start the idle countdown only once a drag has actually finished.  Using
                     // a state flow (rather than a single effect keyed only to "expanded")
@@ -390,10 +542,8 @@ internal class CampusRadialSwitcherView(
                             radialAutoCloseToken == token
                         ) {
                             hoveredAction = null
-                            // Keep this animation outside collectLatest's cancellable body.
-                            // Flipping radialMenuExpanded immediately emits a new snapshot and
-                            // cancels the collector; doing that before animateTo previously left
-                            // the bubbles visible while their hit targets were already disabled.
+                            radialMenuExpanded = false
+                            updateInteractionVisible(false)
                             radialAnimationScope.launch {
                                 releasedExpansion.animateTo(
                                     targetValue = 0f,
@@ -402,12 +552,24 @@ internal class CampusRadialSwitcherView(
                                         easing = FastOutSlowInEasing
                                     )
                                 )
-                                radialMenuExpanded = false
-                                anchorVisible = false
-                                updateInteractionVisible(false)
                             }
                         }
                     }
+                }
+                LaunchedEffect(collapseTriggerState) {
+                    if (collapseTriggerState <= 0) return@LaunchedEffect
+                    if (!radialMenuExpanded && releasedExpansion.value <= 0.01f) return@LaunchedEffect
+                    hoveredAction = null
+                    radialDragging = false
+                    radialMenuExpanded = false
+                    updateInteractionVisible(false)
+                    releasedExpansion.animateTo(
+                        targetValue = 0f,
+                        animationSpec = tween(
+                            durationMillis = 280,
+                            easing = FastOutSlowInEasing
+                        )
+                    )
                 }
                 val pageBackgroundBitmap = backgroundBitmapState
                 val pageBackgroundScrim = backgroundScrimState
@@ -452,14 +614,19 @@ internal class CampusRadialSwitcherView(
                             if (pageSize != nextSize) pageSize = nextSize
                         }
                 ) {
-                    val anchorDiameter = 56.dp
-                    val targetDiameter = 50.dp
+                    val anchorDiameter = 64.dp
+                    val targetDiameter = 46.dp
                     // The liquid lens grows while highlighted. Keep a generous, non-clipped
                     // drawing box around both the anchor and targets so a fast swipe cannot
                     // turn their circular edges into straight clipped lines.
-                    val anchorContainerDiameter = 88.dp
-                    val targetContainerDiameter = 80.dp
-                    val anchorMargin = 16.dp
+                    val anchorContainerDiameter = 96.dp
+                    val targetContainerDiameter = 76.dp
+                    val pageWidthDp = ((pageSize.width.takeIf { it > 0 }
+                        ?: resources.displayMetrics.widthPixels) / density.density)
+                    val capsuleW = (pageWidthDp - 40f - 12f - 64f).coerceIn(240f, 292f)
+                    val rightMarginDp = ((pageWidthDp - (capsuleW + 12f + 64f)) / 2f)
+                        .coerceAtLeast(16f).dp
+                    val bottomMarginDp = 16.dp
                     val widthPx = constraints.maxWidth.toFloat()
                     val heightPx = constraints.maxHeight.toFloat()
                     val anchorRadiusPx = with(density) { anchorDiameter.toPx() / 2f }
@@ -470,13 +637,14 @@ internal class CampusRadialSwitcherView(
                     val targetContainerRadiusPx = with(density) {
                         targetContainerDiameter.toPx() / 2f
                     }
-                    val marginPx = with(density) { anchorMargin.toPx() }
+                    val rightMarginPx = with(density) { rightMarginDp.toPx() }
+                    val bottomMarginPx = with(density) { bottomMarginDp.toPx() }
                     val revealStartPx = with(density) { 10.dp.toPx() }
-                    val revealEndPx = with(density) { 82.dp.toPx() }
+                    val revealEndPx = with(density) { 74.dp.toPx() }
                     val tapSlopPx = with(density) { 12.dp.toPx() }
                     val anchorCenter = Offset(
-                        widthPx - marginPx - anchorRadiusPx,
-                        heightPx - marginPx - anchorRadiusPx
+                        widthPx - rightMarginPx - anchorRadiusPx,
+                        heightPx - bottomMarginPx - anchorRadiusPx
                     )
                     val expandTowardLeft = pageSize.width <= 0 ||
                         hostOffsetInPage.x + widthPx / 2f >= pageSize.width / 2f
@@ -484,19 +652,17 @@ internal class CampusRadialSwitcherView(
                     val targetActions = remember {
                         listOf(
                             CampusRadialQuickAction.TRAINING_PLAN,
-                            CampusRadialQuickAction.GRADE_EXAM,
                             CampusRadialQuickAction.LIBRARY_RESERVATION,
                             CampusRadialQuickAction.SMART_LOCK
                         )
                     }
                     val radialOffsetsDp = remember {
-                        // 四个 50dp 气泡按 90°/60°/30°/0° 排布在半径 112dp 的弧上，
-                        // 相邻中心距约 58dp，气泡之间留出 8dp 空隙。
+                        // 三个 46dp 气泡按 90°/45°/0° 均匀排布在半径 84dp 的弧上，
+                        // 相邻中心距约 64dp，舒展且互不重叠。
                         listOf(
-                            Offset(0f, -112f),
-                            Offset(56f, -97f),
-                            Offset(97f, -56f),
-                            Offset(112f, 0f)
+                            Offset(0f, -84f),
+                            Offset(59.4f, -59.4f),
+                            Offset(84f, 0f)
                         )
                     }
                     val fullTargetCenters = targetActions.mapIndexed { slot, _ ->
@@ -519,21 +685,35 @@ internal class CampusRadialSwitcherView(
                         return closestAction
                     }
 
+                    val latestOnAnchorLongPress10s by rememberUpdatedState(onAnchorLongPress10s)
+                    var anchorLongPressJob by remember { mutableStateOf<Job?>(null) }
+                    var longPressConsumed by remember { mutableStateOf(false) }
+                    DisposableEffect(Unit) {
+                        onDispose {
+                            anchorLongPressJob?.cancel()
+                            anchorLongPressJob = null
+                        }
+                    }
+
                     Box(
                         Modifier
                             .fillMaxSize()
                             .pointerInput(anchorCenter, horizontalDirection, radialMenuExpanded) {
                                 inspectDragGestures(
                                     onDragStart = { down ->
+                                        anchorLongPressJob?.cancel()
+                                        anchorLongPressJob = null
+                                        longPressConsumed = false
+                                        val startedOnAnchor = hypot(
+                                            down.position.x - anchorCenter.x,
+                                            down.position.y - anchorCenter.y
+                                        ) <= anchorContainerRadiusPx * 1.15f
                                         updateInteractionVisible(true)
                                         gestureStartPosition = down.position
                                         gestureStartedExpanded = radialMenuExpanded
-                                        gestureStartedWithVisibleAnchor = anchorVisible
                                         if (gestureStartedExpanded) radialAutoCloseToken += 1
                                         radialDragging = true
                                         dragExpansion = if (radialMenuExpanded) 1f else 0f
-                                        anchorVisible = true
-                                        anchorVisibilityToken += 1
                                         hoveredAction = if (radialMenuExpanded) {
                                             targetAt(down.position)
                                         } else {
@@ -545,8 +725,29 @@ internal class CampusRadialSwitcherView(
                                                 if (gestureStartedExpanded) 1f else 0f
                                             )
                                         }
+                                        if (startedOnAnchor) {
+                                            anchorLongPressJob = radialAnimationScope.launch {
+                                                delay(10_000L)
+                                                longPressConsumed = true
+                                                hoveredAction = null
+                                                radialDragging = false
+                                                radialMenuExpanded = false
+                                                updateInteractionVisible(false)
+                                                releasedExpansion.snapTo(0f)
+                                                this@CampusRadialSwitcherView.performHapticFeedback(
+                                                    HapticFeedbackConstants.LONG_PRESS
+                                                )
+                                                latestOnAnchorLongPress10s()
+                                            }
+                                        }
                                     },
                                     onDragEnd = { change ->
+                                        anchorLongPressJob?.cancel()
+                                        anchorLongPressJob = null
+                                        if (longPressConsumed) {
+                                            longPressConsumed = false
+                                            return@inspectDragGestures
+                                        }
                                         val gestureDistance = hypot(
                                             change.position.x - gestureStartPosition.x,
                                             change.position.y - gestureStartPosition.y
@@ -567,53 +768,35 @@ internal class CampusRadialSwitcherView(
                                             else -> null
                                         }
                                         hoveredAction = null
-                                        anchorVisibilityToken += 1
                                         if (tappedAnchor) {
                                             radialDragging = false
-                                            when {
-                                                // A second tap on an opened gear is always a
-                                                // close action; do not restart the expansion.
-                                                gestureStartedExpanded -> {
-                                                    radialMenuExpanded = false
-                                                    radialAnimationScope.launch {
-                                                        releasedExpansion.snapTo(progressAtRelease)
-                                                        releasedExpansion.animateTo(
-                                                            targetValue = 0f,
-                                                            animationSpec = tween(
-                                                                durationMillis = 300,
-                                                                easing = FastOutSlowInEasing
-                                                            )
+                                            if (gestureStartedExpanded) {
+                                                // A second tap on an opened gear closes the menu.
+                                                radialMenuExpanded = false
+                                                updateInteractionVisible(false)
+                                                radialAnimationScope.launch {
+                                                    releasedExpansion.snapTo(progressAtRelease)
+                                                    releasedExpansion.animateTo(
+                                                        targetValue = 0f,
+                                                        animationSpec = tween(
+                                                            durationMillis = 300,
+                                                            easing = FastOutSlowInEasing
                                                         )
-                                                        updateInteractionVisible(false)
-                                                    }
+                                                    )
                                                 }
-
-                                                // Tapping the invisible corner first only shows
-                                                // the primary gear. The radial choices appear on
-                                                // the next gear tap or on an outward drag.
-                                                !gestureStartedWithVisibleAnchor -> {
-                                                    radialMenuExpanded = false
-                                                    anchorVisible = true
-                                                    radialAnimationScope.launch {
-                                                        releasedExpansion.snapTo(0f)
-                                                        updateInteractionVisible(false)
-                                                    }
-                                                }
-
-                                                else -> {
-                                                    radialMenuExpanded = true
-                                                    anchorVisible = true
-                                                    radialAutoCloseToken += 1
-                                                    radialAnimationScope.launch {
-                                                        releasedExpansion.snapTo(progressAtRelease)
-                                                        releasedExpansion.animateTo(
-                                                            targetValue = 1f,
-                                                            animationSpec = tween(
-                                                                durationMillis = 420,
-                                                                easing = FastOutSlowInEasing
-                                                            )
+                                            } else {
+                                                // Tapping the docked button immediately expands.
+                                                radialMenuExpanded = true
+                                                radialAutoCloseToken += 1
+                                                radialAnimationScope.launch {
+                                                    releasedExpansion.snapTo(progressAtRelease)
+                                                    releasedExpansion.animateTo(
+                                                        targetValue = 1f,
+                                                        animationSpec = tween(
+                                                            durationMillis = 420,
+                                                            easing = FastOutSlowInEasing
                                                         )
-                                                    }
+                                                    )
                                                 }
                                             }
                                             return@inspectDragGestures
@@ -634,7 +817,6 @@ internal class CampusRadialSwitcherView(
                                         if (keepExpanded) {
                                             radialDragging = false
                                             radialMenuExpanded = true
-                                            anchorVisible = true
                                             radialAutoCloseToken += 1
                                             radialAnimationScope.launch {
                                                 releasedExpansion.snapTo(progressAtRelease)
@@ -652,6 +834,7 @@ internal class CampusRadialSwitcherView(
                                         } else {
                                             radialDragging = false
                                             radialMenuExpanded = false
+                                            updateInteractionVisible(false)
                                             radialAnimationScope.launch {
                                                 releasedExpansion.snapTo(progressAtRelease)
                                                 releasedExpansion.animateTo(
@@ -661,7 +844,6 @@ internal class CampusRadialSwitcherView(
                                                         easing = FastOutSlowInEasing
                                                     )
                                                 )
-                                                updateInteractionVisible(false)
                                             }
                                             if (selected != null) {
                                                 onActionSelected(selected)
@@ -669,11 +851,17 @@ internal class CampusRadialSwitcherView(
                                         }
                                     },
                                     onDragCancel = {
+                                        anchorLongPressJob?.cancel()
+                                        anchorLongPressJob = null
+                                        if (longPressConsumed) {
+                                            longPressConsumed = false
+                                            return@inspectDragGestures
+                                        }
                                         val progressAtCancel = dragExpansion
                                         hoveredAction = null
-                                        anchorVisibilityToken += 1
                                         radialDragging = false
                                         radialMenuExpanded = false
+                                        updateInteractionVisible(false)
                                         radialAnimationScope.launch {
                                             releasedExpansion.snapTo(progressAtCancel)
                                             releasedExpansion.animateTo(
@@ -683,19 +871,19 @@ internal class CampusRadialSwitcherView(
                                                     easing = FastOutSlowInEasing
                                                 )
                                             )
-                                            updateInteractionVisible(false)
                                         }
                                     },
                                     onDrag = { change, _ ->
+                                        if (longPressConsumed) return@inspectDragGestures
                                         val gestureDistance = hypot(
                                             change.position.x - gestureStartPosition.x,
                                             change.position.y - gestureStartPosition.y
                                         )
+                                        val distanceFromAnchor = hypot(
+                                            change.position.x - anchorCenter.x,
+                                            change.position.y - anchorCenter.y
+                                        )
                                         dragExpansion = if (gestureStartedExpanded) {
-                                            val distanceFromAnchor = hypot(
-                                                change.position.x - anchorCenter.x,
-                                                change.position.y - anchorCenter.y
-                                            )
                                             ((distanceFromAnchor - revealStartPx) /
                                                 (revealEndPx - revealStartPx))
                                                 .coerceIn(0f, 1f)
@@ -703,6 +891,10 @@ internal class CampusRadialSwitcherView(
                                             ((gestureDistance - revealStartPx) /
                                                 (revealEndPx - revealStartPx))
                                                 .coerceIn(0f, 1f)
+                                        }
+                                        if (distanceFromAnchor > anchorContainerRadiusPx * 1.25f || dragExpansion >= 0.35f) {
+                                            anchorLongPressJob?.cancel()
+                                            anchorLongPressJob = null
                                         }
                                         hoveredAction = if (dragExpansion >= 0.68f) {
                                             targetAt(change.position)
@@ -724,10 +916,8 @@ internal class CampusRadialSwitcherView(
                             RadialLiquidBubble(
                                 iconRes = when (action) {
                                     CampusRadialQuickAction.TRAINING_PLAN -> R.drawable.ic_training_plan
-                                    CampusRadialQuickAction.GRADE_EXAM -> R.drawable.ic_radial_score_query
                                     CampusRadialQuickAction.LIBRARY_RESERVATION -> R.drawable.ic_radial_library
                                     CampusRadialQuickAction.SMART_LOCK -> R.drawable.ic_radial_smart_lock
-                                    CampusRadialQuickAction.DORM_ELECTRICITY -> R.drawable.ic_radial_dorm_electricity
                                 },
                                 backdrop = backdrop,
                                 highlighted = hoveredAction == action,
@@ -750,6 +940,7 @@ internal class CampusRadialSwitcherView(
                             highlighted = expansionProgress > 0.04f,
                             accentIcon = expansionProgress > 0.04f,
                             bubbleDiameter = anchorDiameter,
+                            iconSizeDp = 25.dp,
                             modifier = Modifier
                                 .offset {
                                     IntOffset(
@@ -770,10 +961,18 @@ internal class CampusRadialSwitcherView(
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             val radius = anchorDiameterPx / 2f
-            val centerX = width - anchorMarginPx - radius
-            val centerY = height - anchorMarginPx - radius
+            val centerX = if (CampusThemeController.isMaterialDesign) {
+                width - radius
+            } else {
+                width - anchorRightMarginPx - radius
+            }
+            val centerY = if (CampusThemeController.isMaterialDesign) {
+                height - radius
+            } else {
+                height - anchorBottomMarginPx - radius
+            }
             radialGestureActive = radialMenuExpanded ||
-                hypot(event.x - centerX, event.y - centerY) <= radius * 1.12f
+                hypot(event.x - centerX, event.y - centerY) <= radius * 1.15f
             if (!radialGestureActive) return false
         }
         if (!radialGestureActive) return false
@@ -815,6 +1014,7 @@ private fun RadialLiquidBubble(
     highlighted: Boolean,
     accentIcon: Boolean,
     bubbleDiameter: Dp,
+    iconSizeDp: Dp = 21.dp,
     modifier: Modifier = Modifier
 ) {
     val themeColors = CampusComposeTheme.colors
@@ -839,39 +1039,41 @@ private fun RadialLiquidBubble(
                     vibrancy()
                     blur(if (highlighted) 10.dp.toPx() else 8.dp.toPx())
                     lens(
-                        if (highlighted) 18.dp.toPx() else 11.dp.toPx(),
-                        if (highlighted) 30.dp.toPx() else 22.dp.toPx(),
-                        chromaticAberration = highlighted
+                        if (highlighted) 20.dp.toPx() else 14.dp.toPx(),
+                        if (highlighted) 30.dp.toPx() else 24.dp.toPx(),
+                        chromaticAberration = true
                     )
                 },
                 highlight = {
                     Highlight.Default.copy(
                         alpha = if (highlighted) {
-                            if (themeColors.isDark) 0.34f else 0.92f
+                            if (themeColors.isDark) 0.72f else 0.92f
                         } else {
-                            if (themeColors.isDark) 0.12f else 0.58f
+                            if (themeColors.isDark) 0.45f else 0.72f
                         }
+                    )
+                },
+                shadow = {
+                    Shadow(
+                        radius = 12.dp,
+                        color = Color.Black.copy(alpha = if (themeColors.isDark) 0.28f else 0.10f)
                     )
                 },
                 innerShadow = {
                     InnerShadow(
                         radius = if (highlighted) 7.dp else 4.dp,
-                        alpha = if (highlighted) 0.56f else 0.24f
+                        alpha = if (highlighted) 0.52f else 0.20f
                     )
                 },
                 onDrawSurface = {
                     drawRect(
-                        if (highlighted) themeColors.glassStrongSurface
-                        else themeColors.glassSurface
+                        when {
+                            highlighted -> themeColors.glassStrongSurface
+                            themeColors.isDark -> Color(0xFF121212).copy(alpha = 0.40f)
+                            else -> Color(0xFFFAFAFA).copy(alpha = 0.36f)
+                        }
                     )
                 }
-            )
-            .border(
-                width = 1.dp,
-                color = Color.White.copy(
-                    alpha = if (themeColors.isDark) 0.24f else 0.76f
-                ),
-                shape = CircleShape
             )
             .clip(CircleShape),
             contentAlignment = Alignment.Center
@@ -879,9 +1081,13 @@ private fun RadialLiquidBubble(
             Image(
                 painter = painterResource(iconRes),
                 contentDescription = null,
-                modifier = Modifier.size(if (highlighted) 23.dp else 21.dp),
+                modifier = Modifier.size(if (highlighted) iconSizeDp + 2.dp else iconSizeDp),
                 colorFilter = ColorFilter.tint(
-                    if (accentIcon) themeColors.accent else themeColors.primaryText
+                    when {
+                        accentIcon -> themeColors.accent
+                        themeColors.isDark -> Color.White.copy(alpha = 0.94f)
+                        else -> themeColors.primaryText
+                    }
                 )
             )
         }
@@ -924,6 +1130,25 @@ internal class LoginLiquidModeToggleView(
                 setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
                 setCampusContent {
                     val themeColors = CampusComposeTheme.colors
+                    if (themeColors.isMaterialDesign) {
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 4.dp, vertical = 6.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            MaterialSegmentedControl(
+                                options = listOf(0 to "个人课表", 1 to "全校课表"),
+                                selected = selectedIndexState,
+                                onSelect = { index ->
+                                    selectedIndexState = index
+                                    onTabSelected(index)
+                                },
+                                height = 46.dp
+                            )
+                        }
+                        return@setCampusContent
+                    }
                     val backdrop = rememberCanvasBackdrop {
                         // 登录页没有独立的页面位图，使用所在卡片的底色作为真实折射源。
                         drawRect(themeColors.surface)
@@ -954,9 +1179,10 @@ internal class LoginLiquidModeToggleView(
                         containerSurfaceAlpha = 0.40f,
                         restingIndicatorAlpha = 0.10f,
                         indicatorShadowEnabled = false,
+                        containerShadowEnabled = false,
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(horizontal = 16.dp)
+                            .padding(horizontal = 16.dp, vertical = 4.dp)
                     ) {
                         LiquidBottomTab(onClick = { selectedIndexState = 0 }) {
                             LoginLiquidTabLabel("个人课表")
@@ -1145,7 +1371,9 @@ internal fun LiquidBottomTabs(
     containerSurfaceAlpha: Float? = null,
     restingIndicatorAlpha: Float = 0.10f,
     indicatorShadowEnabled: Boolean = referenceStyle,
+    containerShadowEnabled: Boolean = true,
     tapSelectionEnabled: Boolean = false,
+    reselectPulseToken: Int = 0,
     modifier: Modifier = Modifier,
     content: @Composable RowScope.() -> Unit
 ) {
@@ -1153,11 +1381,11 @@ internal fun LiquidBottomTabs(
     val accentColor = themeColors.accent
     val containerColor = if (themeColors.isDark) {
         Color(0xFF121212).copy(
-            alpha = containerSurfaceAlpha ?: if (referenceStyle) 0.40f else 0.34f
+            alpha = containerSurfaceAlpha ?: 0.40f
         )
     } else {
-        themeColors.glassSurface.copy(
-            alpha = containerSurfaceAlpha ?: if (referenceStyle) 0.40f else 0.26f
+        Color(0xFFFAFAFA).copy(
+            alpha = containerSurfaceAlpha ?: 0.38f
         )
     }
     val tabsBackdrop = rememberLayerBackdrop()
@@ -1188,6 +1416,7 @@ internal fun LiquidBottomTabs(
         val tabWidth = with(density) {
             (constraints.maxWidth.toFloat() - horizontalInsetPx * 2f) / tabsCount
         }
+        val latestTabWidth by rememberUpdatedState(tabWidth)
         val tabWidthDp = with(density) { tabWidth.toDp() }
         val indicatorOutsetPx = with(density) { indicatorOutset.toPx() }
         // reference 样式指示器缩进轨道（窄一圈）；带 outset 时四边均匀凸出轨道，
@@ -1224,6 +1453,7 @@ internal fun LiquidBottomTabs(
                 animationScope = animationScope,
                 initialValue = selectedTabIndex().toFloat(),
                 valueRange = 0f..(tabsCount - 1).toFloat(),
+                dragValueRange = -0.10f..((tabsCount - 1).toFloat() + 0.10f),
                 visibilityThreshold = 0.001f,
                 initialScale = 1f,
                 pressedScale = pressedScale,
@@ -1238,9 +1468,10 @@ internal fun LiquidBottomTabs(
                     }
                 },
                 onDrag = { _, dragAmount ->
+                    val currentTabWidth = latestTabWidth.coerceAtLeast(1f)
                     val nextValue =
-                        (targetValue + dragAmount.x / tabWidth * if (isLtr) 1f else -1f)
-                            .fastCoerceIn(0f, (tabsCount - 1).toFloat())
+                        (targetValue + dragAmount.x / currentTabWidth * if (isLtr) 1f else -1f)
+                            .fastCoerceIn(-0.10f, (tabsCount - 1).toFloat() + 0.10f)
                     updateValue(nextValue)
                     onPositionChanged?.invoke(nextValue)
                     animationScope.launch {
@@ -1266,6 +1497,11 @@ internal fun LiquidBottomTabs(
                 onTabSelected(index)
             }
         }
+        LaunchedEffect(reselectPulseToken) {
+            if (reselectPulseToken > 0) {
+                dampedDragAnimation.pulseTap()
+            }
+        }
         val indicatorValueState = remember(externalPosition, dampedDragAnimation, tabsCount) {
             derivedStateOf {
                 (
@@ -1276,15 +1512,17 @@ internal fun LiquidBottomTabs(
         }
         val indicatorValue = indicatorValueState.value
         val currentIndicatorValue = rememberUpdatedState(indicatorValue)
-        val interactiveHighlight = remember(animationScope) {
+        val interactiveHighlight = remember(animationScope, themeColors.isDark) {
             InteractiveHighlight(
                 animationScope = animationScope,
+                isDark = themeColors.isDark,
                 position = { size, offset ->
+                    val activeTabWidth = (size.width - horizontalInsetPx * 2f) / tabsCount.coerceAtLeast(1)
                     Offset(
                         if (isLtr) horizontalInsetPx +
-                            (currentIndicatorValue.value + 0.5f) * tabWidth + panelOffset
+                            (currentIndicatorValue.value + 0.5f) * activeTabWidth + panelOffset
                         else size.width - horizontalInsetPx -
-                            (currentIndicatorValue.value + 0.5f) * tabWidth + panelOffset,
+                            (currentIndicatorValue.value + 0.5f) * activeTabWidth + panelOffset,
                         size.height / 2f
                     )
                 }
@@ -1294,19 +1532,14 @@ internal fun LiquidBottomTabs(
         Row(
             Modifier
                 .graphicsLayer { translationX = panelOffset }
-                // Android's runtime blur can bleed into the rectangular offscreen layer
-                // around the capsule. Clip only the resting track so those four corners
-                // stay transparent; the independent liquid indicator can still grow
-                // above and below the 60dp track while pressed or dragged.
-                .clip(Capsule())
                 .drawBackdrop(
                     backdrop = backdrop,
                     shape = { Capsule() },
                     effects = {
                         vibrancy()
                         blur(8f.dp.toPx())
-                        // 外框的彩虹折射：大半径透镜 + 色散，边缘分光更接近例图。
-                        lens(28f.dp.toPx(), 28f.dp.toPx(), chromaticAberration = true)
+                        // 保留对壁纸折射的彩虹色散边缘。
+                        lens(24f.dp.toPx(), 24f.dp.toPx(), chromaticAberration = true)
                     },
                     layerBlock = {
                         val progress = dampedDragAnimation.pressProgress
@@ -1315,11 +1548,22 @@ internal fun LiquidBottomTabs(
                         scaleY = scale
                     },
                     highlight = {
-                        Highlight.Default.copy(alpha = if (themeColors.isDark) 0.15f else 0.52f)
+                        Highlight.Default.copy(alpha = if (themeColors.isDark) 0.45f else 0.72f)
                     },
-                    shadow = null,
+                    innerShadow = null,
+                    shadow = if (containerShadowEnabled) {
+                        {
+                            Shadow(
+                                radius = 12f.dp,
+                                color = Color.Black.copy(alpha = if (themeColors.isDark) 0.28f else 0.10f)
+                            )
+                        }
+                    } else {
+                        null
+                    },
                     onDrawSurface = { drawRect(containerColor) }
                 )
+                .clip(Capsule())
                 .then(interactiveHighlight.modifier)
                 .height(containerHeight)
                 .fillMaxWidth()
@@ -1348,18 +1592,25 @@ internal fun LiquidBottomTabs(
                                 val progress = dampedDragAnimation.pressProgress
                                 vibrancy()
                                 blur(8f.dp.toPx())
-                                lens(24f.dp.toPx() * progress, 24f.dp.toPx() * progress)
-                            },
-                            highlight = {
-                                Highlight.Default.copy(
-                                    alpha = dampedDragAnimation.pressProgress *
-                                        if (referenceStyle) 1f else 0.35f
+                                lens(
+                                    24f.dp.toPx() * progress,
+                                    24f.dp.toPx() * progress,
+                                    chromaticAberration = true
                                 )
                             },
+                            highlight = {
+                                Highlight.Default.copy(alpha = dampedDragAnimation.pressProgress * 0.85f)
+                            },
                             shadow = null,
-                            onDrawSurface = { drawRect(containerColor) }
+                            onDrawSurface = {
+                                drawRect(
+                                    containerColor.copy(
+                                        alpha = containerColor.alpha *
+                                            (1f - 0.55f * dampedDragAnimation.pressProgress)
+                                    )
+                                )
+                            }
                         )
-                        .then(interactiveHighlight.modifier)
                         .height(indicatorHeight)
                         .fillMaxWidth()
                         .padding(horizontal = horizontalInset)
@@ -1379,8 +1630,6 @@ internal fun LiquidBottomTabs(
         Box(
             Modifier
                 .graphicsLayer {
-                    // reference 样式指示器缩进轨道（+inset）；带 outset 的样式指示器凸出轨道（-outset），
-                    // 保证比 tab 宽一圈时仍与 tab 居中对齐。
                     val baseOffset = when {
                         referenceStyle -> indicatorInsetPx
                         indicatorOutsetPx > 0f -> -(indicatorOutsetPx + indicatorExtraWidth / 2f)
@@ -1400,13 +1649,13 @@ internal fun LiquidBottomTabs(
                     effects = {
                         val progress = dampedDragAnimation.pressProgress
                         if (indicatorOutsetPx > 0f) {
-                            // 主页导航玻璃珠：静止即大半径透镜（彩虹折射边），按压增强到 34f。
                             lens(
-                                lerp(28f, 34f, progress),
-                                lerp(28f, 34f, progress),
+                                lerp(12f, 34f, progress),
+                                lerp(8f, 30f, progress),
                                 chromaticAberration = indicatorChromaticAberration
                             )
                         } else {
+                            // 对齐示范图 1：纯正克制折射参数，无 depthEffect 暗边，保留彩虹色散与双层悬浮感。
                             lens(
                                 indicatorLensHorizontal.toPx() * progress,
                                 indicatorLensVertical.toPx() * progress,
@@ -1416,13 +1665,19 @@ internal fun LiquidBottomTabs(
                     },
                     highlight = {
                         Highlight.Default.copy(
-                            alpha = dampedDragAnimation.pressProgress *
-                                if (referenceStyle) 1f else 0.35f
+                            alpha = lerp(
+                                if (themeColors.isDark) 0.12f else 0.18f,
+                                if (themeColors.isDark) 0.92f else 0.88f,
+                                dampedDragAnimation.pressProgress
+                            )
                         )
                     },
                     shadow = if (indicatorShadowEnabled) {
                         {
-                            Shadow(alpha = dampedDragAnimation.pressProgress)
+                            Shadow(
+                                alpha = (if (themeColors.isDark) 0.35f else 0.22f) *
+                                    dampedDragAnimation.pressProgress
+                            )
                         }
                     } else {
                         null
@@ -1431,7 +1686,7 @@ internal fun LiquidBottomTabs(
                         val progress = dampedDragAnimation.pressProgress
                         InnerShadow(
                             radius = 8f.dp * progress,
-                            alpha = progress * if (referenceStyle) 1f else 0.45f
+                            alpha = (if (themeColors.isDark) 0.85f else 0.48f) * progress
                         )
                     },
                     layerBlock = {
@@ -1448,8 +1703,6 @@ internal fun LiquidBottomTabs(
                     onDrawSurface = {
                         val progress = dampedDragAnimation.pressProgress
                         if (indicatorOutsetPx > 0f) {
-                            // 主页导航：默认灰色框与外框同为正胶囊（圆角=高度一半），
-                            // 与外框四周留出一致的 2px 间隙，不随玻璃珠的凸出变形。
                             val gapPx = with(density) { 2.dp.toPx() }
                             val insetX = indicatorOutsetPx + indicatorExtraWidth / 2f + gapPx
                             val insetY = indicatorOutsetPx + gapPx
@@ -1473,9 +1726,13 @@ internal fun LiquidBottomTabs(
                                     .copy(restingIndicatorAlpha),
                                 alpha = 1f - progress
                             )
-                        }
-                        if (referenceStyle) {
-                            drawRect(Color.Black.copy(alpha = 0.03f * progress))
+                            if (progress > 0.005f) {
+                                drawRect(
+                                    Color.Black.copy(
+                                        alpha = (if (themeColors.isDark) 0.02f else 0.03f) * progress
+                                    )
+                                )
+                            }
                         }
                     }
                 )
@@ -1519,7 +1776,7 @@ private fun LegacyNavigationIcon(
 ) {
     val iconColor = color
     androidx.compose.foundation.Canvas(Modifier.size(iconSize)) {
-        val s = 8.dp.toPx()
+        val s = (iconSize * 0.4f).toPx()
         fun drawGlyph(color: Color, stroke: Stroke, verticalOffset: Float) {
             val cx = size.width / 2f
             val cy = size.height / 2f + verticalOffset
@@ -1676,6 +1933,7 @@ internal class DampedDragAnimation(
     private val animationScope: CoroutineScope,
     initialValue: Float,
     private val valueRange: ClosedRange<Float>,
+    private val dragValueRange: ClosedRange<Float> = valueRange,
     visibilityThreshold: Float,
     private val initialScale: Float,
     private val pressedScale: Float,
@@ -1750,7 +2008,7 @@ internal class DampedDragAnimation(
     }
 
     fun updateValue(value: Float) {
-        val target = value.coerceIn(valueRange)
+        val target = value.coerceIn(dragValueRange)
         animationScope.launch {
             launch { valueAnimation.animateTo(target, valueAnimationSpec) { updateVelocity() } }
         }
@@ -1759,10 +2017,23 @@ internal class DampedDragAnimation(
     fun animateToValue(value: Float) {
         animationScope.launch {
             mutatorMutex.mutate {
+                val startMs = SystemClock.uptimeMillis()
                 press()
                 val target = value.coerceIn(valueRange)
                 launch { valueAnimation.animateTo(target, valueAnimationSpec) }
                 if (velocity != 0f) launch { velocityAnimation.animateTo(0f, velocityAnimationSpec) }
+                val elapsed = SystemClock.uptimeMillis() - startMs
+                if (elapsed < 145L) delay(145L - elapsed)
+                release()
+            }
+        }
+    }
+
+    fun pulseTap() {
+        animationScope.launch {
+            mutatorMutex.mutate {
+                press()
+                delay(130L)
                 release()
             }
         }
@@ -1778,6 +2049,7 @@ internal class DampedDragAnimation(
 
 internal class InteractiveHighlight(
     private val animationScope: CoroutineScope,
+    private val isDark: Boolean = false,
     private val position: (size: Size, offset: Offset) -> Offset = { _, offset -> offset }
 ) {
     private val pressProgressAnimationSpec = spring(0.5f, 300f, 0.001f)
@@ -1808,13 +2080,16 @@ internal class InteractiveHighlight(
     val modifier: Modifier = Modifier.drawWithContent {
         val progress = pressProgressAnimation.value
         if (progress > 0f) {
+            val baseAlpha = if (isDark) 0.02f else 0.008f
+            val spotAlpha = if (isDark) 0.055f else 0.022f
+            val fallbackAlpha = if (isDark) 0.06f else 0.03f
             if (shader != null) {
-                drawRect(Color.White.copy(0.08f * progress), blendMode = BlendMode.Plus)
+                drawRect(Color.White.copy(baseAlpha * progress), blendMode = BlendMode.Plus)
                 shader.apply {
                     val currentPosition = position(size, positionAnimation.value)
                     setFloatUniform("size", size.width, size.height)
-                    setColorUniform("color", Color.White.copy(0.15f * progress))
-                    setFloatUniform("radius", size.minDimension * 1.5f)
+                    setColorUniform("color", Color.White.copy(spotAlpha * progress))
+                    setFloatUniform("radius", size.minDimension * 0.92f)
                     setFloatUniform(
                         "position",
                         currentPosition.x.fastCoerceIn(0f, size.width),
@@ -1823,7 +2098,7 @@ internal class InteractiveHighlight(
                 }
                 drawRect(ShaderBrush(shader.asComposeShader()), blendMode = BlendMode.Plus)
             } else {
-                drawRect(Color.White.copy(0.25f * progress), blendMode = BlendMode.Plus)
+                drawRect(Color.White.copy(fallbackAlpha * progress), blendMode = BlendMode.Plus)
             }
         }
         drawContent()
@@ -1901,6 +2176,288 @@ private suspend inline fun AwaitPointerEventScope.awaitDragOrUp(
             pointer = otherDown.id
         } else if (dragEvent.previousPosition != dragEvent.position) {
             return dragEvent
+        }
+    }
+}
+
+@Composable
+private fun MaterialBottomNavigationBar(
+    selectedIndex: Int,
+    onTabSelected: (Int) -> Unit
+) {
+    val themeColors = CampusComposeTheme.colors
+    val m = themeColors.material
+    val labels = remember { listOf("课表", "考试", "成绩", "空教室") }
+
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.BottomCenter
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(76.dp)
+                .clipToBounds()
+                .background(m.surfaceContainer)
+        ) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(m.outlineVariant.copy(alpha = if (themeColors.isDark) 0.35f else 0.45f))
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                labels.forEachIndexed { index, label ->
+                    val selected = selectedIndex == index
+                    val itemInteractionSource = remember { MutableInteractionSource() }
+                    val pressed by itemInteractionSource.collectIsPressedAsState()
+                    val indicatorWidth by animateDpAsState(
+                        targetValue = if (selected) 64.dp else 24.dp,
+                        animationSpec = spring(dampingRatio = 0.76f, stiffness = 460f),
+                        label = "m3NavIndicatorWidth"
+                    )
+                    val indicatorColor by animateColorAsState(
+                        targetValue = if (selected) m.secondaryContainer else Color.Transparent,
+                        animationSpec = tween(160),
+                        label = "m3NavIndicatorColor"
+                    )
+                    val contentColor by animateColorAsState(
+                        targetValue = if (selected) m.onSecondaryContainer else m.onSurfaceVariant,
+                        animationSpec = tween(160),
+                        label = "m3NavContentColor"
+                    )
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .clickable(
+                                interactionSource = itemInteractionSource,
+                                indication = null,
+                                role = Role.Tab,
+                                onClick = { onTabSelected(index) }
+                            ),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(indicatorWidth)
+                                .height(32.dp)
+                                .clip(CircleShape)
+                                .background(indicatorColor, CircleShape)
+                                .then(
+                                    if (pressed) {
+                                        Modifier.background(
+                                            m.onSecondaryContainer.copy(alpha = 0.08f),
+                                            CircleShape
+                                        )
+                                    } else {
+                                        Modifier
+                                    }
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            MaterialNavigationIcon(
+                                index = index,
+                                selected = selected,
+                                color = if (selected) m.onSecondaryContainer else m.onSurfaceVariant,
+                                iconSize = 21.dp
+                            )
+                        }
+                        BasicText(
+                            text = label,
+                            modifier = Modifier.padding(top = 4.dp),
+                            style = TextStyle(
+                                color = if (selected) m.onSurface else contentColor,
+                                fontSize = 12.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                            ),
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MaterialSpeedDialFab(
+    expanded: Boolean,
+    onExpandedChange: (Boolean) -> Unit,
+    onActionSelected: (CampusRadialQuickAction) -> Unit
+) {
+    val themeColors = CampusComposeTheme.colors
+    val m = themeColors.material
+    val rotation by animateFloatAsState(
+        targetValue = if (expanded) 90f else 0f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 460f),
+        label = "m3FabRotation"
+    )
+    val fabCorner by animateDpAsState(
+        targetValue = if (expanded) 28.dp else 16.dp,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 460f),
+        label = "m3FabCorner"
+    )
+    val items = remember {
+        listOf(
+            Triple(CampusRadialQuickAction.TRAINING_PLAN, "培养方案", R.drawable.ic_training_plan),
+            Triple(CampusRadialQuickAction.LIBRARY_RESERVATION, "图书馆预约", R.drawable.ic_radial_library),
+            Triple(CampusRadialQuickAction.SMART_LOCK, "智能门锁", R.drawable.ic_radial_smart_lock)
+        )
+    }
+
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.BottomEnd
+    ) {
+        if (expanded) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { onExpandedChange(false) }
+                    )
+            )
+        }
+        Column(
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            AnimatedVisibility(
+                visible = expanded,
+                enter = fadeIn(tween(180, easing = MaterialEmphasizedDecelerate)) +
+                    expandVertically(
+                        expandFrom = Alignment.Bottom,
+                        animationSpec = tween(240, easing = MaterialEmphasizedDecelerate)
+                    ),
+                exit = fadeOut(tween(130, easing = MaterialEmphasizedAccelerate)) +
+                    shrinkVertically(
+                        shrinkTowards = Alignment.Bottom,
+                        animationSpec = tween(180, easing = MaterialEmphasizedAccelerate)
+                    )
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier
+                        .padding(bottom = 4.dp)
+                        .width(IntrinsicSize.Max)
+                ) {
+                    items.forEachIndexed { index, (action, label, iconRes) ->
+                        // 自下而上交错弹入（底部索引 2 最先展开，顶部索引 0 稍后跟进）
+                        val reverseOrder = (items.lastIndex - index).coerceAtLeast(0)
+                        val itemProgress by animateFloatAsState(
+                            targetValue = if (expanded) 1f else 0f,
+                            animationSpec = tween(
+                                durationMillis = if (expanded) 220 else 120,
+                                delayMillis = if (expanded) reverseOrder * 36 else 0,
+                                easing = if (expanded) MaterialEmphasizedDecelerate else MaterialEmphasizedAccelerate
+                            ),
+                            label = "m3SpeedDialItem$index"
+                        )
+                        val pillShape = CircleShape
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .graphicsLayer {
+                                    alpha = itemProgress
+                                    val s = 0.84f + 0.16f * itemProgress
+                                    scaleX = s
+                                    scaleY = s
+                                    translationY = (1f - itemProgress) * 14.dp.toPx()
+                                }
+                                .shadow(
+                                    elevation = 4.dp,
+                                    shape = pillShape,
+                                    ambientColor = themeColors.shadow,
+                                    spotColor = themeColors.shadow
+                                )
+                                .clip(pillShape)
+                                .background(m.secondaryContainer, pillShape)
+                                .materialRippleClickable(
+                                    rippleColor = m.onSecondaryContainer,
+                                    role = Role.Button,
+                                    onClick = { onActionSelected(action) }
+                                )
+                                .padding(start = 16.dp, end = 18.dp, top = 11.dp, bottom = 11.dp)
+                        ) {
+                            Image(
+                                painter = painterResource(iconRes),
+                                contentDescription = label,
+                                modifier = Modifier.size(20.dp),
+                                colorFilter = ColorFilter.tint(m.onSecondaryContainer)
+                            )
+                            BasicText(
+                                label,
+                                style = TextStyle(m.onSecondaryContainer, 14.sp, FontWeight.SemiBold)
+                            )
+                        }
+                    }
+                }
+            }
+
+            val mainFabShape = RoundedCornerShape(fabCorner)
+            Box(
+                modifier = Modifier
+                    .size(56.dp)
+                    .shadow(6.dp, mainFabShape, ambientColor = themeColors.shadow, spotColor = themeColors.shadow)
+                    .clip(mainFabShape)
+                    .background(
+                        if (expanded) m.primary else m.primaryContainer,
+                        mainFabShape
+                    )
+                    .materialRippleClickable(
+                        rippleColor = if (expanded) m.onPrimary else m.onPrimaryContainer,
+                        role = Role.Button,
+                        onClick = { onExpandedChange(!expanded) }
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                if (expanded) {
+                    androidx.compose.foundation.Canvas(
+                        Modifier
+                            .size(20.dp)
+                            .graphicsLayer { rotationZ = rotation }
+                    ) {
+                        val strokeWidth = 2.2.dp.toPx()
+                        val pad = size.minDimension * 0.18f
+                        drawLine(
+                            color = m.onPrimary,
+                            start = Offset(pad, pad),
+                            end = Offset(size.width - pad, size.height - pad),
+                            strokeWidth = strokeWidth,
+                            cap = StrokeCap.Round
+                        )
+                        drawLine(
+                            color = m.onPrimary,
+                            start = Offset(size.width - pad, pad),
+                            end = Offset(pad, size.height - pad),
+                            strokeWidth = strokeWidth,
+                            cap = StrokeCap.Round
+                        )
+                    }
+                } else {
+                    Image(
+                        painter = painterResource(R.drawable.ic_radial_settings),
+                        contentDescription = "校园服务快捷菜单",
+                        modifier = Modifier
+                            .size(24.dp)
+                            .graphicsLayer { rotationZ = rotation },
+                        colorFilter = ColorFilter.tint(m.onPrimaryContainer)
+                    )
+                }
+            }
         }
     }
 }

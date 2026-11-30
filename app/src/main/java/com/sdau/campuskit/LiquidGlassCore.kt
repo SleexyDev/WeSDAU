@@ -7,6 +7,11 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -87,6 +92,26 @@ internal fun QuietDialogAction(
     height: androidx.compose.ui.unit.Dp = 48.dp
 ) {
     val themeColors = CampusComposeTheme.colors
+    if (themeColors.isMaterialDesign) {
+        MaterialButton(
+            onClick = onClick,
+            variant = MaterialButtonVariant.TEXT,
+            enabled = enabled,
+            height = height,
+            horizontalPadding = 16.dp,
+            modifier = modifier
+        ) { contentColor ->
+            BasicText(
+                label,
+                style = TextStyle(
+                    color = contentColor,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            )
+        }
+        return
+    }
     Row(
         modifier
             .height(height)
@@ -142,11 +167,28 @@ internal fun CampusLiquidButton(
     height: androidx.compose.ui.unit.Dp = 48.dp,
     content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit
 ) {
+    val themeColors = CampusComposeTheme.colors
+    if (themeColors.isMaterialDesign) {
+        val variant = when (style) {
+            LiquidButtonStyle.TINTED -> MaterialButtonVariant.FILLED
+            LiquidButtonStyle.SURFACE, LiquidButtonStyle.FROSTED -> MaterialButtonVariant.TONAL
+            LiquidButtonStyle.TRANSPARENT -> MaterialButtonVariant.OUTLINED
+        }
+        MaterialButton(
+            onClick = onClick,
+            modifier = modifier,
+            variant = variant,
+            enabled = enabled,
+            height = height
+        ) { _ ->
+            content()
+        }
+        return
+    }
     val animationScope = rememberCoroutineScope()
     val interactiveHighlight = remember(animationScope) {
         InteractiveHighlight(animationScope = animationScope)
     }
-    val themeColors = CampusComposeTheme.colors
     val accentColor = themeColors.accent
     Box(
         modifier = modifier
@@ -307,7 +349,15 @@ internal class LiquidTintedActionButtonView(
                     ) {
                         BasicText(
                             labelState,
-                            style = TextStyle(Color.White, 16.sp, FontWeight.SemiBold)
+                            style = TextStyle(
+                                color = if (CampusComposeTheme.colors.isMaterialDesign) {
+                                    CampusComposeTheme.colors.material.onPrimary
+                                } else {
+                                    Color.White
+                                },
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
                         )
                     }
                 }
@@ -342,7 +392,8 @@ internal data class ScheduleTextPalette(
     val secondary: Int,
     val halo: Int,
     val adaptive: Boolean,
-    val usesDarkForeground: Boolean
+    val usesDarkForeground: Boolean,
+    val highContrast: Boolean = false
 )
 
 

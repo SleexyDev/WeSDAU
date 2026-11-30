@@ -30,6 +30,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Alignment
@@ -40,6 +42,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -121,6 +124,166 @@ private fun LiquidAnnouncementDialog(
         imageUrls.indices.mapNotNull { index -> preloadedImages.getOrNull(index) }
     }
 
+    val isMaterial = themeColors.isMaterialDesign
+    if (isMaterial) {
+        val m = themeColors.material
+        MaterialDialogScaffold(
+            onDismiss = {},
+            dismissEnabled = false,
+            maxWidth = 420.dp,
+            horizontalPadding = 28.dp
+        ) {
+            BasicText(
+                text = "公告",
+                modifier = Modifier.padding(24.dp, 24.dp, 24.dp, 12.dp),
+                style = TextStyle(m.onSurface, 22.sp, FontWeight.SemiBold)
+            )
+            Column(
+                Modifier
+                    .padding(horizontal = 24.dp)
+                    .heightIn(min = 72.dp, max = 420.dp)
+                    .verticalScroll(rememberScrollState())
+            ) {
+                if (announcementContent.isNotBlank()) {
+                    BasicText(
+                        text = announcementContent,
+                        style = TextStyle(m.onSurfaceVariant, 15.sp, lineHeight = 23.sp)
+                    )
+                }
+                if (announcementImages.isNotEmpty()) {
+                    Column(Modifier.padding(top = 14.dp)) {
+                        val pagerState = rememberPagerState { announcementImages.size }
+                        HorizontalPager(
+                            state = pagerState,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(1f)
+                                .pointerInput(Unit) {
+                                    var horizontalLocked = false
+                                    awaitEachGesture {
+                                        val down = awaitFirstDown(requireUnconsumed = false)
+                                        horizontalLocked = false
+                                        do {
+                                            val event = awaitPointerEvent()
+                                            val drag = event.changes.firstOrNull() ?: continue
+                                            if (!horizontalLocked) {
+                                                val dx = drag.position.x - down.position.x
+                                                val dy = drag.position.y - down.position.y
+                                                if (kotlin.math.abs(dx) > kotlin.math.abs(dy) &&
+                                                    kotlin.math.abs(dx) > viewConfiguration.touchSlop
+                                                ) {
+                                                    horizontalLocked = true
+                                                }
+                                            }
+                                            if (horizontalLocked) {
+                                                event.changes.forEach { it.consume() }
+                                            }
+                                        } while (event.changes.any { it.pressed })
+                                    }
+                                }
+                                .clip(RoundedCornerShape(16.dp))
+                        ) { page ->
+                            val image = announcementImages[page]
+                            val url = imageUrls.getOrNull(page)
+                            Image(
+                                bitmap = image.asImageBitmap(),
+                                contentDescription = "公告图片 ${page + 1}",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clickable(
+                                        interactionSource = null,
+                                        indication = null,
+                                        onClick = { url?.let(onOpenUrl) }
+                                    )
+                            )
+                        }
+                        if (announcementImages.size > 1) {
+                            Row(
+                                Modifier
+                                    .padding(top = 8.dp)
+                                    .fillMaxWidth(),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                repeat(announcementImages.size) { page ->
+                                    val selected = page == pagerState.currentPage
+                                    Box(
+                                        Modifier
+                                            .padding(horizontal = 4.dp)
+                                            .size(if (selected) 8.dp else 6.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                if (selected) m.primary else m.outlineVariant
+                                            )
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                if (links.isNotEmpty()) {
+                    BasicText(
+                        text = "相关链接",
+                        modifier = Modifier.padding(top = 14.dp, bottom = 6.dp),
+                        style = TextStyle(m.onSurfaceVariant, 13.sp, FontWeight.SemiBold)
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        links.forEach { url ->
+                            Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(m.secondaryContainer.copy(alpha = 0.6f))
+                                    .materialRippleClickable(
+                                        rippleColor = m.onSecondaryContainer,
+                                        role = Role.Button,
+                                        onClick = { onOpenUrl(url) }
+                                    )
+                                    .padding(horizontal = 12.dp, vertical = 9.dp)
+                            ) {
+                                BasicText(
+                                    text = url,
+                                    style = TextStyle(
+                                        color = m.primary,
+                                        fontSize = 13.sp,
+                                        lineHeight = 19.sp,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+                Row(
+                    Modifier
+                        .padding(0.dp, 22.dp, 0.dp, 22.dp)
+                        .fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    MaterialButton(
+                        onClick = onCancel,
+                        variant = MaterialButtonVariant.TEXT,
+                        height = 40.dp,
+                        horizontalPadding = 14.dp
+                    ) { fg ->
+                        BasicText("取消", style = TextStyle(fg, 14.sp, FontWeight.SemiBold))
+                    }
+                    MaterialButton(
+                        onClick = onConfirm,
+                        variant = MaterialButtonVariant.FILLED,
+                        height = 42.dp,
+                        horizontalPadding = 20.dp
+                    ) { fg ->
+                        BasicText("确认", style = TextStyle(fg, 14.sp, FontWeight.SemiBold))
+                    }
+                }
+            }
+        }
+        return
+    }
+
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Box(Modifier.fillMaxSize().layerBackdrop(backdrop)) {
             if (snapshotImage != null) {
@@ -137,26 +300,38 @@ private fun LiquidAnnouncementDialog(
         }
         // Consume outside taps so the explicit Cancel/Confirm behavior remains predictable.
         Box(Modifier.fillMaxSize().clickable(interactionSource = null, indication = null) {})
+        val isMaterial = themeColors.isMaterialDesign
         Column(
             Modifier
                 .padding(horizontal = 28.dp)
                 .fillMaxWidth()
                 .widthIn(max = 420.dp)
-                .drawBackdrop(
-                    backdrop = backdrop,
-                    shape = { RoundedRectangle(48.dp) },
-                    effects = {
-                        colorControls(
-                            brightness = if (themeColors.isDark) 0f else 0.08f,
-                            saturation = if (themeColors.isDark) 0.54f else 1.35f
+                .then(
+                    if (isMaterial) {
+                        Modifier.materialSurface(
+                            shape = RoundedCornerShape(28.dp),
+                            level = MaterialSurfaceLevel.HIGH,
+                            border = true,
+                            elevationDp = 8.dp
                         )
-                        blur((if (themeColors.isDark) 8.dp else 12.dp).toPx())
-                        lens(24.dp.toPx(), 48.dp.toPx(), depthEffect = true)
-                    },
-                    highlight = {
-                        Highlight.Plain.copy(alpha = if (themeColors.isDark) 0.12f else 1f)
-                    },
-                    onDrawSurface = { drawRect(themeColors.glassSurface) }
+                    } else {
+                        Modifier.drawBackdrop(
+                            backdrop = backdrop,
+                            shape = { RoundedRectangle(48.dp) },
+                            effects = {
+                                colorControls(
+                                    brightness = if (themeColors.isDark) 0f else 0.08f,
+                                    saturation = if (themeColors.isDark) 0.54f else 1.35f
+                                )
+                                blur((if (themeColors.isDark) 8.dp else 12.dp).toPx())
+                                lens(24.dp.toPx(), 48.dp.toPx(), depthEffect = true)
+                            },
+                            highlight = {
+                                Highlight.Plain.copy(alpha = if (themeColors.isDark) 0.12f else 1f)
+                            },
+                            onDrawSurface = { drawRect(themeColors.glassSurface) }
+                        )
+                    }
                 )
                 .clickable(interactionSource = null, indication = null) {}
         ) {

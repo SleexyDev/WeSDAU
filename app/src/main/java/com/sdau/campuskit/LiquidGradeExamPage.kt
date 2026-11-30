@@ -2,7 +2,8 @@ package com.sdau.campuskit
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.widget.FrameLayout
+import android.graphics.Rect
+import android.view.View
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -16,15 +17,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.State
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -57,36 +56,27 @@ internal sealed interface GradeExamUiState {
     data class Error(val message: String) : GradeExamUiState
 }
 
-internal class LiquidGradeExamPageView(
+internal fun createGradeExamEmbeddedPageView(
     context: Context,
+    state: State<GradeExamUiState>,
     pageBackgroundBitmap: Bitmap?,
     pageBackgroundScrim: Int,
     textPalette: ScheduleTextPalette,
-    onBack: () -> Unit,
+    modeSelectorExpanded: State<Boolean>,
+    showRefresh: Boolean,
+    onModeClick: (Rect) -> Unit,
     onRefresh: () -> Unit
-) : FrameLayout(context) {
-    private var uiState by mutableStateOf<GradeExamUiState>(GradeExamUiState.Loading)
-
-    init {
-        setBackgroundColor(android.graphics.Color.TRANSPARENT)
-        addView(
-            composeHostView(context) {
-                GradeExamPage(
-                    state = uiState,
-                    pageBackgroundBitmap = pageBackgroundBitmap,
-                    pageBackgroundScrim = pageBackgroundScrim,
-                    textPalette = textPalette,
-                    onBack = onBack,
-                    onRefresh = onRefresh
-                )
-            },
-            LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
-        )
-    }
-
-    fun showLoading() { uiState = GradeExamUiState.Loading }
-    fun showResult(records: List<RemoteGradeExam>) { uiState = GradeExamUiState.Content(records) }
-    fun showError(message: String) { uiState = GradeExamUiState.Error(message) }
+): View = composeHostView(context) {
+    GradeExamPage(
+        state = state.value,
+        pageBackgroundBitmap = pageBackgroundBitmap,
+        pageBackgroundScrim = pageBackgroundScrim,
+        textPalette = textPalette,
+        modeSelectorExpanded = modeSelectorExpanded.value,
+        showRefresh = showRefresh,
+        onModeClick = onModeClick,
+        onRefresh = onRefresh
+    )
 }
 
 @Composable
@@ -95,7 +85,9 @@ private fun GradeExamPage(
     pageBackgroundBitmap: Bitmap?,
     pageBackgroundScrim: Int,
     textPalette: ScheduleTextPalette,
-    onBack: () -> Unit,
+    modeSelectorExpanded: Boolean,
+    showRefresh: Boolean,
+    onModeClick: (Rect) -> Unit,
     onRefresh: () -> Unit
 ) {
     val theme = CampusComposeTheme.colors
@@ -119,14 +111,14 @@ private fun GradeExamPage(
             Column(
                 Modifier
                     .fillMaxSize()
-                    .statusBarsPadding()
-                    .padding(start = 20.dp, top = 7.dp, end = 20.dp, bottom = 38.dp)
+                    .padding(start = 20.dp, top = 18.dp, end = 20.dp, bottom = 96.dp)
             ) {
                 GradeExamHeader(
-                    primary = primary,
-                    shadow = shadow,
+                    textPalette = textPalette,
+                    modeSelectorExpanded = modeSelectorExpanded,
+                    showRefresh = showRefresh,
                     loading = false,
-                    onBack = onBack,
+                    onModeClick = onModeClick,
                     onRefresh = onRefresh
                 )
                 Box(
@@ -140,16 +132,17 @@ private fun GradeExamPage(
             }
         } else {
             LazyColumn(
-                modifier = Modifier.fillMaxSize().statusBarsPadding(),
-                contentPadding = PaddingValues(start = 20.dp, top = 7.dp, end = 20.dp, bottom = 38.dp),
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 20.dp, top = 18.dp, end = 20.dp, bottom = 96.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 item("grade_exam_header") {
                     GradeExamHeader(
-                        primary = primary,
-                        shadow = shadow,
+                        textPalette = textPalette,
+                        modeSelectorExpanded = modeSelectorExpanded,
+                        showRefresh = showRefresh,
                         loading = state is GradeExamUiState.Loading,
-                        onBack = onBack,
+                        onModeClick = onModeClick,
                         onRefresh = onRefresh
                     )
                 }
@@ -165,19 +158,25 @@ private fun GradeExamPage(
                                 state.message,
                                 style = TextStyle(secondary, 13.sp, FontWeight.Medium, shadow = shadow)
                             )
-                            CampusLiquidButton(
-                                onClick = onRefresh,
-                                backdrop = backdrop,
-                                style = LiquidButtonStyle.TINTED,
-                                enabled = true,
-                                allowDragDeformation = false,
-                                modifier = Modifier.fillMaxWidth(),
-                                height = 48.dp
-                            ) {
-                                androidx.compose.foundation.text.BasicText(
-                                    "重新查询",
-                                    style = TextStyle(Color.White, 16.sp, FontWeight.SemiBold)
-                                )
+                            if (showRefresh) {
+                                CampusLiquidButton(
+                                    onClick = onRefresh,
+                                    backdrop = backdrop,
+                                    style = LiquidButtonStyle.TINTED,
+                                    enabled = true,
+                                    allowDragDeformation = false,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    height = 48.dp
+                                ) {
+                                    androidx.compose.foundation.text.BasicText(
+                                        "重新查询",
+                                        style = TextStyle(
+                                            if (theme.isMaterialDesign) theme.material.onPrimary else Color.White,
+                                            16.sp,
+                                            FontWeight.SemiBold
+                                        )
+                                    )
+                                }
                             }
                         }
                     }
@@ -197,6 +196,7 @@ private fun GradeExamPage(
                             GradeExamCard(
                                 backdrop = backdrop,
                                 record = record,
+                                hasCustomBackground = background != null,
                                 primary = primary,
                                 secondary = secondary,
                                 shadow = shadow
@@ -214,29 +214,34 @@ private fun GradeExamPage(
 
 @Composable
 private fun GradeExamHeader(
-    primary: Color,
-    shadow: Shadow?,
+    textPalette: ScheduleTextPalette,
+    modeSelectorExpanded: Boolean,
+    showRefresh: Boolean,
     loading: Boolean,
-    onBack: () -> Unit,
+    onModeClick: (Rect) -> Unit,
     onRefresh: () -> Unit
 ) {
     Row(
-        Modifier.fillMaxWidth(),
+        Modifier
+            .fillMaxWidth()
+            .padding(bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+        horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        GradeExamHeaderButton(R.drawable.ic_back, "返回", onBack)
-        androidx.compose.foundation.text.BasicText(
-            "等级考试",
-            modifier = Modifier.weight(1f),
-            style = TextStyle(primary, 25.sp, FontWeight.Bold, shadow = shadow)
+        ScoreModeTitleSelector(
+            title = "等级考试",
+            expanded = modeSelectorExpanded,
+            textPalette = textPalette,
+            onClick = onModeClick
         )
-        GradeExamHeaderButton(
-            icon = R.drawable.ic_menu_refresh,
-            description = "刷新",
-            onClick = onRefresh,
-            enabled = !loading
-        )
+        if (showRefresh) {
+            GradeExamHeaderButton(
+                icon = R.drawable.ic_menu_refresh,
+                description = "刷新",
+                onClick = onRefresh,
+                enabled = !loading
+            )
+        }
     }
 }
 
@@ -264,30 +269,47 @@ private fun GradeExamHeaderButton(
 private fun GradeExamCard(
     backdrop: Backdrop,
     record: RemoteGradeExam,
+    hasCustomBackground: Boolean,
     primary: Color,
     secondary: Color,
     shadow: Shadow?
 ) {
     val theme = CampusComposeTheme.colors
+    val isMaterial = theme.isMaterialDesign
+    val cardPrimary = if (isMaterial) theme.material.onSurface else primary
+    val cardSecondary = if (isMaterial) theme.material.onSurfaceVariant else secondary
+    val cardShadow = if (isMaterial) null else shadow
     val scoreColor = gradeExamScoreColor(record, theme.isDark)
     Row(
         Modifier
             .fillMaxWidth()
             .heightIn(min = 108.dp)
-            .drawBackdrop(
-                backdrop = backdrop,
-                shape = { RoundedRectangle(23.dp) },
-                effects = {
-                    vibrancy()
-                    if (theme.isDark) {
-                        colorControls(brightness = 0f, saturation = 0.54f)
-                    }
-                    lens(16.dp.toPx(), 32.dp.toPx())
-                },
-                shadow = null,
-                highlight = { Highlight.Default.copy(alpha = if (theme.isDark) 0.10f else 0.42f) },
-                onDrawSurface = {
-                    if (theme.isDark) drawRect(theme.glassSurface)
+            .then(
+                if (isMaterial) {
+                    Modifier.materialSurface(
+                        shape = RoundedCornerShape(18.dp),
+                        level = MaterialSurfaceLevel.LOW,
+                        border = true,
+                        elevationDp = if (theme.isDark) 0.dp else 1.dp,
+                        translucentOverWallpaper = hasCustomBackground
+                    )
+                } else {
+                    Modifier.drawBackdrop(
+                        backdrop = backdrop,
+                        shape = { RoundedRectangle(23.dp) },
+                        effects = {
+                            vibrancy()
+                            if (theme.isDark) {
+                                colorControls(brightness = 0f, saturation = 0.54f)
+                            }
+                            lens(16.dp.toPx(), 32.dp.toPx())
+                        },
+                        shadow = null,
+                        highlight = { Highlight.Default.copy(alpha = if (theme.isDark) 0.10f else 0.42f) },
+                        onDrawSurface = {
+                            if (theme.isDark) drawRect(theme.glassSurface)
+                        }
+                    )
                 }
             )
             .padding(horizontal = 19.dp, vertical = 17.dp),
@@ -299,7 +321,7 @@ private fun GradeExamCard(
                 gradeExamTitle(record),
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
-                style = TextStyle(primary, 18.sp, FontWeight.ExtraBold, shadow = shadow)
+                style = TextStyle(cardPrimary, 18.sp, FontWeight.ExtraBold, shadow = cardShadow)
             )
             val subtitle = gradeExamSubtitle(record)
             if (subtitle.isNotBlank()) {
@@ -307,19 +329,19 @@ private fun GradeExamCard(
                     subtitle,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    style = TextStyle(secondary, 13.sp, FontWeight.SemiBold, shadow = shadow)
+                    style = TextStyle(cardSecondary, 13.sp, FontWeight.SemiBold, shadow = cardShadow)
                 )
             }
             androidx.compose.foundation.text.BasicText(
                 gradeExamMonth(record.examTime),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                style = TextStyle(secondary, 13.sp, FontWeight.Medium, shadow = shadow)
+                style = TextStyle(cardSecondary, 13.sp, FontWeight.Medium, shadow = cardShadow)
             )
         }
         androidx.compose.foundation.text.BasicText(
             record.score,
-            style = TextStyle(scoreColor, 29.sp, FontWeight.ExtraBold, shadow = shadow)
+            style = TextStyle(scoreColor, 29.sp, FontWeight.ExtraBold, shadow = cardShadow)
         )
     }
 }
@@ -331,13 +353,24 @@ private fun GradeExamMessageCard(backdrop: Backdrop, content: @Composable Column
         Modifier
             .fillMaxWidth()
             .heightIn(min = 210.dp)
-            .drawBackdrop(
-                backdrop = backdrop,
-                shape = { RoundedRectangle(24.dp) },
-                effects = { vibrancy(); lens(14.dp.toPx(), 28.dp.toPx()) },
-                shadow = null,
-                highlight = { Highlight.Default.copy(alpha = if (theme.isDark) 0.16f else 0.50f) },
-                onDrawSurface = { drawRect(theme.glassSurface) }
+            .then(
+                if (theme.isMaterialDesign) {
+                    Modifier.materialSurface(
+                        shape = RoundedCornerShape(20.dp),
+                        level = MaterialSurfaceLevel.LOW,
+                        border = true,
+                        elevationDp = if (theme.isDark) 0.dp else 2.dp
+                    )
+                } else {
+                    Modifier.drawBackdrop(
+                        backdrop = backdrop,
+                        shape = { RoundedRectangle(24.dp) },
+                        effects = { vibrancy(); lens(14.dp.toPx(), 28.dp.toPx()) },
+                        shadow = null,
+                        highlight = { Highlight.Default.copy(alpha = if (theme.isDark) 0.16f else 0.50f) },
+                        onDrawSurface = { drawRect(theme.glassSurface) }
+                    )
+                }
             )
             .padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,

@@ -305,6 +305,80 @@ private fun LiquidCourseDialog(
     // 位置跟随：直接用系统 imePadding，窗口随输入法的出现/收起动画逐帧同步
     // 移动（同一套系统动画时序），不会出现弹簧滞后导致的"先卡一下再落下"。
 
+    if (themeColors.isMaterialDesign) {
+        MaterialDialogScaffold(
+            onDismiss = onDismiss,
+            dismissEnabled = !editingNotes && (creating || !editing),
+            maxWidth = 372.dp,
+            horizontalPadding = 24.dp,
+            cardModifier = Modifier
+                .imePadding()
+                .animateContentSize(
+                    animationSpec = tween(durationMillis = 280, easing = MaterialEmphasizedDecelerate)
+                )
+        ) {
+            CourseDialogCardBody(
+                backdrop = backdrop,
+                contentColor = contentColor,
+                secondaryColor = secondaryColor,
+                editing = editing,
+                editingNotes = editingNotes,
+                creating = creating,
+                canEdit = canEdit,
+                canEditNotes = canEditNotes,
+                hasNotes = hasNotes,
+                initialHasNotes = initialHasNotes,
+                scheduleTitle = scheduleTitle,
+                courseName = courseName,
+                room = room,
+                teacher = teacher,
+                slotText = slotText,
+                weeks = weeks,
+                slotCount = slotCount,
+                availableSlotCount = availableSlotCount,
+                allowDurationEdit = allowDurationEdit,
+                bagNote = bagNote,
+                examNote = examNote,
+                customNote = customNote,
+                keyboardRaised = keyboardRaised,
+                onCourseNameChange = { courseName = it },
+                onRoomChange = { room = it },
+                onTeacherChange = { teacher = it },
+                onWeeksChange = { weeks = it },
+                onSlotCountChange = { slotCount = it },
+                onBagNoteChange = { bagNote = it },
+                onExamNoteChange = { examNote = it },
+                onCustomNoteChange = { customNote = it },
+                onStartEdit = { editing = true },
+                onStartEditNotes = { editingNotes = true },
+                onClearNotes = {
+                    bagNote = ""
+                    examNote = ""
+                    customNote = ""
+                    onSaveNotes("", "", "")
+                    keyboardRaised = false
+                    onKeyboardClose()
+                },
+                onConfirmNotes = {
+                    onSaveNotes(bagNote.trim(), examNote.trim(), customNote.trim())
+                    keyboardRaised = false
+                    onKeyboardClose()
+                },
+                onConfirmSave = {
+                    onSave(
+                        courseName,
+                        room,
+                        teacher,
+                        weeks,
+                        slotCount.toIntOrNull()?.coerceIn(1, availableSlotCount) ?: 1
+                    )
+                },
+                onDelete = onDelete
+            )
+        }
+        return
+    }
+
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Box(
             Modifier
@@ -336,8 +410,6 @@ private fun LiquidCourseDialog(
             Modifier.fillMaxSize(),
             contentAlignment = Alignment.Center
         ) {
-            // 课程详情卡片：备注表单在同一张卡片内切换（与修改课程一致的动画），
-            // 卡片尺寸变化由 animateContentSize 平滑过渡。
             Box(
                 Modifier
                     .padding(horizontal = 28.dp)
@@ -366,7 +438,115 @@ private fun LiquidCourseDialog(
                     .clickable(interactionSource = null, indication = null, onClick = {})
                     .animateContentSize()
             ) {
-            Column(Modifier.fillMaxWidth()) {
+                CourseDialogCardBody(
+                    backdrop = backdrop,
+                    contentColor = contentColor,
+                    secondaryColor = secondaryColor,
+                    editing = editing,
+                    editingNotes = editingNotes,
+                    creating = creating,
+                    canEdit = canEdit,
+                    canEditNotes = canEditNotes,
+                    hasNotes = hasNotes,
+                    initialHasNotes = initialHasNotes,
+                    scheduleTitle = scheduleTitle,
+                    courseName = courseName,
+                    room = room,
+                    teacher = teacher,
+                    slotText = slotText,
+                    weeks = weeks,
+                    slotCount = slotCount,
+                    availableSlotCount = availableSlotCount,
+                    allowDurationEdit = allowDurationEdit,
+                    bagNote = bagNote,
+                    examNote = examNote,
+                    customNote = customNote,
+                    keyboardRaised = keyboardRaised,
+                    onCourseNameChange = { courseName = it },
+                    onRoomChange = { room = it },
+                    onTeacherChange = { teacher = it },
+                    onWeeksChange = { weeks = it },
+                    onSlotCountChange = { slotCount = it },
+                    onBagNoteChange = { bagNote = it },
+                    onExamNoteChange = { examNote = it },
+                    onCustomNoteChange = { customNote = it },
+                    onStartEdit = { editing = true },
+                    onStartEditNotes = { editingNotes = true },
+                    onClearNotes = {
+                        bagNote = ""
+                        examNote = ""
+                        customNote = ""
+                        onSaveNotes("", "", "")
+                        keyboardRaised = false
+                        onKeyboardClose()
+                    },
+                    onConfirmNotes = {
+                        onSaveNotes(bagNote.trim(), examNote.trim(), customNote.trim())
+                        keyboardRaised = false
+                        onKeyboardClose()
+                    },
+                    onConfirmSave = {
+                        onSave(
+                            courseName,
+                            room,
+                            teacher,
+                            weeks,
+                            slotCount.toIntOrNull()?.coerceIn(1, availableSlotCount) ?: 1
+                        )
+                    },
+                    onDelete = onDelete
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CourseDialogCardBody(
+    backdrop: Backdrop,
+    contentColor: Color,
+    secondaryColor: Color,
+    editing: Boolean,
+    editingNotes: Boolean,
+    creating: Boolean,
+    canEdit: Boolean,
+    canEditNotes: Boolean,
+    hasNotes: Boolean,
+    initialHasNotes: Boolean,
+    scheduleTitle: String,
+    courseName: String,
+    room: String,
+    teacher: String,
+    slotText: String,
+    weeks: String,
+    slotCount: String,
+    availableSlotCount: Int,
+    allowDurationEdit: Boolean,
+    bagNote: String,
+    examNote: String,
+    customNote: String,
+    keyboardRaised: Boolean,
+    onCourseNameChange: (String) -> Unit,
+    onRoomChange: (String) -> Unit,
+    onTeacherChange: (String) -> Unit,
+    onWeeksChange: (String) -> Unit,
+    onSlotCountChange: (String) -> Unit,
+    onBagNoteChange: (String) -> Unit,
+    onExamNoteChange: (String) -> Unit,
+    onCustomNoteChange: (String) -> Unit,
+    onStartEdit: () -> Unit,
+    onStartEditNotes: () -> Unit,
+    onClearNotes: () -> Unit,
+    onConfirmNotes: () -> Unit,
+    onConfirmSave: () -> Unit,
+    onDelete: (() -> Unit)?
+) {
+    val themeColors = CampusComposeTheme.colors
+    val isMaterial = themeColors.isMaterialDesign
+    val resolvedPrimary = if (isMaterial) themeColors.material.onSurface else contentColor
+    val resolvedSecondary = if (isMaterial) themeColors.material.onSurfaceVariant else secondaryColor
+    Box(Modifier.fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth()) {
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -376,53 +556,32 @@ private fun LiquidCourseDialog(
                 Column(Modifier.weight(1f).padding(end = 10.dp)) {
                     BasicText(
                         when {
-                            // editingNotes 必须先于 editing 判断：备注窗口常从修改课程页进入，
-                            // 此时 editing 仍为 true。
                             editingNotes -> if (initialHasNotes) "修改备注 · $scheduleTitle" else "设置备注 · $scheduleTitle"
                             creating -> "添加课程 · $scheduleTitle"
                             editing -> "修改课程 · $scheduleTitle"
                             else -> "课程详情"
                         },
-                        style = TextStyle(secondaryColor, 12.sp, FontWeight.Medium)
+                        style = TextStyle(resolvedSecondary, 12.sp, FontWeight.Medium)
                     )
                     BasicText(
                         courseName.ifBlank { if (creating) "新课程" else "未命名课程" },
                         modifier = Modifier.padding(top = 4.dp),
-                        style = TextStyle(contentColor, 20.sp, FontWeight.SemiBold)
+                        style = TextStyle(resolvedPrimary, 20.sp, FontWeight.SemiBold)
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(if (isMaterial) 8.dp else 12.dp)) {
                     if (editingNotes) {
-                        // 清空备注：一键清空三个输入并保存。
                         CourseLiquidIconButton(
                             backdrop = backdrop,
                             icon = CourseDialogIcon.DELETE,
                             contentDescription = "清空备注",
-                            onClick = {
-                                bagNote = ""
-                                examNote = ""
-                                customNote = ""
-                                onSaveNotes("", "", "")
-                                keyboardRaised = false
-                                onKeyboardClose()
-                                // 保持 editingNotes 不变：弹窗整体关闭，
-                                // 避免关闭动画期间闪现修改课程页。
-                            }
+                            onClick = onClearNotes
                         )
                         CourseLiquidIconButton(
                             backdrop = backdrop,
                             icon = CourseDialogIcon.SAVE,
                             contentDescription = if (initialHasNotes) "保存备注" else "添加备注",
-                            onClick = {
-                                onSaveNotes(
-                                    bagNote.trim(),
-                                    examNote.trim(),
-                                    customNote.trim()
-                                )
-                                keyboardRaised = false
-                                onKeyboardClose()
-                                // 同上：保持备注画面直到弹窗整体关闭。
-                            }
+                            onClick = onConfirmNotes
                         )
                     }
                     if (!editing && !editingNotes && canEdit) {
@@ -430,7 +589,7 @@ private fun LiquidCourseDialog(
                             backdrop = backdrop,
                             icon = CourseDialogIcon.EDIT,
                             contentDescription = "修改课程",
-                            onClick = { editing = true }
+                            onClick = onStartEdit
                         )
                         if (onDelete != null) {
                             CourseLiquidIconButton(
@@ -441,73 +600,59 @@ private fun LiquidCourseDialog(
                             )
                         }
                     }
-                    // 备注窗口从修改课程页进入时 editing 仍为 true，
-                    // 需抑制修改课程的保存键，避免出现两个确认。
                     if (editing && !editingNotes) {
                         CourseLiquidIconButton(
                             backdrop = backdrop,
                             icon = CourseDialogIcon.SAVE,
                             contentDescription = if (creating) "添加课程" else "保存修改",
-                            onClick = {
-                                onSave(
-                                    courseName,
-                                    room,
-                                    teacher,
-                                    weeks,
-                                    slotCount.toIntOrNull()
-                                        ?.coerceIn(1, availableSlotCount)
-                                        ?: 1
-                                )
-                            }
+                            onClick = onConfirmSave
                         )
                     }
                 }
             }
 
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(start = 20.dp, end = 20.dp, bottom = 22.dp)
-                        .heightIn(max = 440.dp)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 20.dp, end = 20.dp, bottom = 22.dp)
+                    .heightIn(max = 440.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 if (editingNotes) {
-                    // 备注表单：与修改课程共用同一张卡片、同一个 animateContentSize 动画，
-                    // 保存由头部右上角的对号按钮完成。
                     CourseNotesEditor(
                         bagNote = bagNote,
                         examNote = examNote,
                         customNote = customNote,
                         keyboardRaised = keyboardRaised,
-                        onBagChange = { bagNote = it },
-                        onExamChange = { examNote = it },
-                        onCustomChange = { customNote = limitByHanWidth(it, CUSTOM_NOTE_MAX_LENGTH) }
+                        onBagChange = onBagNoteChange,
+                        onExamChange = onExamNoteChange,
+                        onCustomChange = { onCustomNoteChange(limitByHanWidth(it, CUSTOM_NOTE_MAX_LENGTH)) }
                     )
                 } else if (editing) {
                     CourseLiquidTextField(
                         label = "课程名",
                         value = courseName,
                         keyboardAlreadyVisible = keyboardRaised,
-                        onValueChange = { courseName = it }
+                        onValueChange = onCourseNameChange
                     )
                     CourseLiquidTextField(
                         label = "地点",
                         value = room,
                         keyboardAlreadyVisible = keyboardRaised,
-                        onValueChange = { room = it }
+                        onValueChange = onRoomChange
                     )
                     CourseLiquidTextField(
                         label = "教师",
                         value = teacher,
                         keyboardAlreadyVisible = keyboardRaised,
-                        onValueChange = { teacher = it }
+                        onValueChange = onTeacherChange
                     )
                     CourseLiquidTextField(
                         label = "周数（如1-16；1，2，3；7，8，9，11-16）",
                         value = weeks,
                         keyboardAlreadyVisible = keyboardRaised,
-                        onValueChange = { weeks = it }
+                        onValueChange = onWeeksChange
                     )
                     if (creating || allowDurationEdit) {
                         CourseLiquidTextField(
@@ -515,16 +660,15 @@ private fun LiquidCourseDialog(
                             value = slotCount,
                             keyboardAlreadyVisible = keyboardRaised,
                             onValueChange = { input ->
-                                slotCount = input.filter(Char::isDigit).take(2)
+                                onSlotCountChange(input.filter(Char::isDigit).take(2))
                             }
                         )
                     }
                     if (canEditNotes) {
-                        // 修改界面单独的备注入口：点击后弹出独立备注窗口。
                         CourseNotesEntryButton(
                             backdrop = backdrop,
                             hasNotes = bagNote.isNotBlank() || examNote.isNotBlank() || customNote.isNotBlank(),
-                            onClick = { editingNotes = true }
+                            onClick = onStartEditNotes
                         )
                     }
                 } else {
@@ -532,73 +676,68 @@ private fun LiquidCourseDialog(
                         label = "地点",
                         value = "@${room.ifBlank { "-" }}",
                         iconRes = R.drawable.ic_detail_location,
-                        contentColor = contentColor,
-                        secondaryColor = secondaryColor
+                        contentColor = resolvedPrimary,
+                        secondaryColor = resolvedSecondary
                     )
                     CourseDetailLine(
                         label = "教师",
                         value = teacher.ifBlank { "-" },
                         iconRes = R.drawable.ic_detail_teacher,
-                        contentColor = contentColor,
-                        secondaryColor = secondaryColor
+                        contentColor = resolvedPrimary,
+                        secondaryColor = resolvedSecondary
                     )
                     CourseDetailLine(
                         label = "节次",
                         value = slotText,
                         iconRes = R.drawable.ic_detail_time,
-                        contentColor = contentColor,
-                        secondaryColor = secondaryColor
+                        contentColor = resolvedPrimary,
+                        secondaryColor = resolvedSecondary
                     )
                     CourseDetailLine(
                         label = "周数",
                         value = weeks.ifBlank { "-" },
                         iconRes = R.drawable.ic_detail_week,
-                        contentColor = contentColor,
-                        secondaryColor = secondaryColor
+                        contentColor = resolvedPrimary,
+                        secondaryColor = resolvedSecondary
                     )
                 }
             }
-            }
+        }
 
-            // 备注覆盖在卡片右下角空白处：不占内容行、不影响卡片大小。
-            if (!editing && !editingNotes && canEditNotes && hasNotes) {
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .align(Alignment.BottomEnd)
-                        .padding(start = 24.dp, end = 20.dp, top = 30.dp, bottom = 18.dp)
-                        // 有备注时，点击备注区域直接进入备注编辑界面。
-                        .clickable(interactionSource = null, indication = null) {
-                            editingNotes = true
-                        }
+        if (!editing && !editingNotes && canEditNotes && hasNotes) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.BottomEnd)
+                    .padding(start = 24.dp, end = 20.dp, top = 30.dp, bottom = 18.dp)
+                    .clickable(interactionSource = null, indication = null) {
+                        onStartEditNotes()
+                    }
+            ) {
+                Column(
+                    Modifier.align(Alignment.BottomEnd),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                    horizontalAlignment = Alignment.End
                 ) {
-                    Column(
-                        Modifier.align(Alignment.BottomEnd),
-                        verticalArrangement = Arrangement.spacedBy(3.dp),
-                        horizontalAlignment = Alignment.End
-                    ) {
-                        if (bagNote.isNotBlank()) {
-                            BasicText(
-                                "手机袋：$bagNote",
-                                style = TextStyle(secondaryColor, 11.sp, FontWeight.Medium)
-                            )
-                        }
-                        if (examNote.isNotBlank()) {
-                            BasicText(
-                                "考试时间：$examNote",
-                                style = TextStyle(secondaryColor, 11.sp, FontWeight.Medium)
-                            )
-                        }
-                        if (customNote.isNotBlank()) {
-                            BasicText(
-                                customNote,
-                                style = TextStyle(secondaryColor, 11.sp, FontWeight.Medium)
-                            )
-                        }
+                    if (bagNote.isNotBlank()) {
+                        BasicText(
+                            "手机袋：$bagNote",
+                            style = TextStyle(resolvedSecondary, 11.sp, FontWeight.Medium)
+                        )
+                    }
+                    if (examNote.isNotBlank()) {
+                        BasicText(
+                            "考试时间：$examNote",
+                            style = TextStyle(resolvedSecondary, 11.sp, FontWeight.Medium)
+                        )
+                    }
+                    if (customNote.isNotBlank()) {
+                        BasicText(
+                            customNote,
+                            style = TextStyle(resolvedSecondary, 11.sp, FontWeight.Medium)
+                        )
                     }
                 }
-            }
-            // 卡片 Box 闭合。
             }
         }
     }
@@ -610,6 +749,37 @@ private fun CourseNotesEntryButton(
     hasNotes: Boolean,
     onClick: () -> Unit
 ) {
+    val themeColors = CampusComposeTheme.colors
+    if (themeColors.isMaterialDesign) {
+        val m = themeColors.material
+        val m3Shape = RoundedCornerShape(16.dp)
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .clip(m3Shape)
+                .background(m.surfaceContainerLow, m3Shape)
+                .border(1.dp, m.outlineVariant, m3Shape)
+                .materialRippleClickable(
+                    rippleColor = m.onSurface,
+                    role = Role.Button,
+                    onClick = onClick
+                )
+                .padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            BasicText(
+                if (hasNotes) "修改备注" else "设置备注",
+                modifier = Modifier.weight(1f),
+                style = TextStyle(m.onSurface, 14.sp, FontWeight.Medium)
+            )
+            MaterialSectionChip(
+                label = if (hasNotes) "已设置" else "未设置",
+                selected = hasNotes
+            )
+        }
+        return
+    }
     val animationScope = rememberCoroutineScope()
     val interactiveHighlight = remember(animationScope) {
         InteractiveHighlight(animationScope = animationScope)
@@ -621,7 +791,6 @@ private fun CourseNotesEntryButton(
         animationSpec = spring(dampingRatio = 0.62f, stiffness = 420f),
         label = "courseNotesEntryScale"
     )
-    val themeColors = CampusComposeTheme.colors
     val contentColor = themeColors.primaryText
     val shape = RoundedRectangle(16.dp)
     Row(
@@ -632,36 +801,47 @@ private fun CourseNotesEntryButton(
                 scaleX = scale
                 scaleY = scale
             }
-            .drawBackdrop(
-                backdrop = backdrop,
-                shape = { shape },
-                effects = {
-                    vibrancy()
-                    colorControls(
-                        brightness = if (themeColors.isDark) 0f else 0.14f,
-                        saturation = if (themeColors.isDark) 0.54f else 0.84f
+            .then(
+                if (themeColors.isMaterialDesign) {
+                    Modifier.materialSurface(
+                        shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+                        level = MaterialSurfaceLevel.SECONDARY_CONTAINER,
+                        border = false
                     )
-                    blur(8.dp.toPx())
-                    lens(12.dp.toPx(), 24.dp.toPx())
-                },
-                highlight = {
-                    Highlight.Default.copy(
-                        alpha = interactiveHighlight.pressProgress *
-                            if (themeColors.isDark) 0.18f else 0.68f
-                    )
-                },
-                onDrawSurface = {
-                    drawRect(
-                        if (themeColors.isDark) themeColors.glassStrongSurface
-                        else themeColors.glassSurface
-                    )
+                } else {
+                    Modifier
+                        .drawBackdrop(
+                            backdrop = backdrop,
+                            shape = { shape },
+                            effects = {
+                                vibrancy()
+                                colorControls(
+                                    brightness = if (themeColors.isDark) 0f else 0.14f,
+                                    saturation = if (themeColors.isDark) 0.54f else 0.84f
+                                )
+                                blur(8.dp.toPx())
+                                lens(12.dp.toPx(), 24.dp.toPx())
+                            },
+                            highlight = {
+                                Highlight.Default.copy(
+                                    alpha = interactiveHighlight.pressProgress *
+                                        if (themeColors.isDark) 0.18f else 0.68f
+                                )
+                            },
+                            onDrawSurface = {
+                                drawRect(
+                                    if (themeColors.isDark) themeColors.glassStrongSurface
+                                    else themeColors.glassSurface
+                                )
+                            }
+                        )
+                        .border(
+                            1.dp,
+                            if (themeColors.isDark) Color.White.copy(alpha = 0.28f)
+                            else Color.White.copy(alpha = 0.82f),
+                            shape
+                        )
                 }
-            )
-            .border(
-                1.dp,
-                if (themeColors.isDark) Color.White.copy(alpha = 0.28f)
-                else Color.White.copy(alpha = 0.82f),
-                shape
             )
             .clip(shape)
             .clickable(
@@ -739,18 +919,38 @@ private fun CourseDetailLine(
     contentColor: Color,
     secondaryColor: Color
 ) {
+    val themeColors = CampusComposeTheme.colors
+    val isMaterial = themeColors.isMaterialDesign
+    val m = themeColors.material
     Row(
         Modifier
             .fillMaxWidth()
             .padding(horizontal = 4.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Image(
-            painter = painterResource(iconRes),
-            contentDescription = null,
-            modifier = Modifier.size(24.dp),
-            colorFilter = ColorFilter.tint(CampusComposeTheme.colors.accent)
-        )
+        if (isMaterial) {
+            Box(
+                Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(m.secondaryContainer, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Image(
+                    painter = painterResource(iconRes),
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                    colorFilter = ColorFilter.tint(m.onSecondaryContainer)
+                )
+            }
+        } else {
+            Image(
+                painter = painterResource(iconRes),
+                contentDescription = null,
+                modifier = Modifier.size(24.dp),
+                colorFilter = ColorFilter.tint(themeColors.accent)
+            )
+        }
         BasicText(
             label,
             modifier = Modifier.padding(start = 10.dp).width(42.dp),
@@ -773,23 +973,33 @@ private fun CourseLiquidTextField(
     fieldHeight: Dp = 58.dp
 ) {
     val themeColors = CampusComposeTheme.colors
-    val contentColor = themeColors.primaryText
-    val fieldShape = RoundedCornerShape(16.dp)
+    val isMaterial = themeColors.isMaterialDesign
+    val m = themeColors.material
+    val contentColor = if (isMaterial) m.onSurface else themeColors.primaryText
+    val fieldShape = RoundedCornerShape(if (isMaterial) 14.dp else 16.dp)
+    val fieldBg = when {
+        isMaterial && themeColors.isDark -> m.surfaceContainer
+        isMaterial -> m.surfaceContainerLowest
+        else -> themeColors.glassSubtleSurface
+    }
+    val fieldBorder = when {
+        isMaterial && themeColors.isDark -> m.outline.copy(alpha = 0.42f)
+        isMaterial -> m.outline.copy(alpha = 0.65f)
+        else -> themeColors.glassOutline
+    }
+    val labelColor = if (isMaterial) m.onSurfaceVariant else contentColor.copy(alpha = 0.62f)
     // 备注输入框略高，输入区域更宽松；课程编辑沿用默认高度。
     val inputHeight = (fieldHeight - 30.dp).coerceAtLeast(28.dp)
     Column(
         Modifier
             .fillMaxWidth()
             .height(fieldHeight)
-            // The dialog shell has already sampled and blurred the page. Sampling the
-            // root backdrop again here would reveal a clearer copy of the original
-            // timetable inside every field, so fields only tint the blurred shell.
             .clip(fieldShape)
-            .background(themeColors.glassSubtleSurface, fieldShape)
-            .border(1.dp, themeColors.glassOutline, fieldShape)
+            .background(fieldBg, fieldShape)
+            .border(1.dp, fieldBorder, fieldShape)
             .padding(horizontal = 14.dp, vertical = 7.dp)
     ) {
-        BasicText(label, style = TextStyle(contentColor.copy(alpha = 0.62f), 10.sp, FontWeight.Medium))
+        BasicText(label, style = TextStyle(labelColor, 10.sp, FontWeight.Medium))
         AndroidView(
             factory = { context ->
                 CourseEditText(context).apply {
@@ -856,6 +1066,23 @@ private fun CourseLiquidIconButton(
     contentDescription: String,
     onClick: () -> Unit
 ) {
+    val themeColors = CampusComposeTheme.colors
+    if (themeColors.isMaterialDesign) {
+        val variant = when (icon) {
+            CourseDialogIcon.EDIT -> MaterialIconButtonVariant.TONAL
+            CourseDialogIcon.SAVE -> MaterialIconButtonVariant.FILLED
+            CourseDialogIcon.DELETE -> MaterialIconButtonVariant.ERROR_TONAL
+        }
+        MaterialIconButton(
+            onClick = onClick,
+            variant = variant,
+            size = 42.dp,
+            modifier = Modifier.semantics { this.contentDescription = contentDescription }
+        ) { tint ->
+            CourseDialogIconGlyph(icon = icon, tint = tint)
+        }
+        return
+    }
     val animationScope = rememberCoroutineScope()
     val interactiveHighlight = remember(animationScope) {
         InteractiveHighlight(animationScope = animationScope)
@@ -867,8 +1094,13 @@ private fun CourseLiquidIconButton(
         animationSpec = spring(dampingRatio = 0.62f, stiffness = 420f),
         label = "courseDialogIconScale"
     )
-    val themeColors = CampusComposeTheme.colors
-    val accentColor = if (icon == CourseDialogIcon.DELETE) Color(0xFFF05252) else themeColors.accent
+    val accentColor = when {
+        themeColors.isMaterialDesign && icon == CourseDialogIcon.DELETE -> themeColors.material.error
+        themeColors.isMaterialDesign && icon == CourseDialogIcon.SAVE -> themeColors.material.primary
+        themeColors.isMaterialDesign -> themeColors.material.onSurfaceVariant
+        icon == CourseDialogIcon.DELETE -> Color(0xFFF05252)
+        else -> themeColors.accent
+    }
     Box(
         Modifier
             .size(44.dp)
@@ -876,44 +1108,51 @@ private fun CourseLiquidIconButton(
                 scaleX = scale
                 scaleY = scale
             }
-            .drawBackdrop(
-                backdrop = backdrop,
-                shape = { Capsule() },
-                effects = {
-                    vibrancy()
-                    colorControls(
-                        brightness = if (themeColors.isDark) 0f else 0.14f,
-                        saturation = if (themeColors.isDark) 0.54f else 0.84f
-                    )
-                    blur(8.dp.toPx())
-                    lens(12.dp.toPx(), 24.dp.toPx())
-                },
-                highlight = {
-                    Highlight.Default.copy(
-                        alpha = interactiveHighlight.pressProgress *
-                            if (themeColors.isDark) 0.18f else 0.68f
-                    )
-                },
-                onDrawSurface = {
-                    drawRect(
-                        if (themeColors.isDark) themeColors.glassStrongSurface
-                        else themeColors.glassSurface
-                    )
-                }
-            )
             .then(
-                if (themeColors.isDark) {
-                    Modifier.border(
-                        width = 1.dp,
-                        color = Color.White.copy(alpha = 0.28f),
-                        shape = CircleShape
-                    )
+                if (themeColors.isMaterialDesign) {
+                    Modifier.clip(CircleShape)
                 } else {
-                    Modifier.border(
-                        width = 1.dp,
-                        color = Color.White.copy(alpha = 0.82f),
-                        shape = CircleShape
-                    )
+                    Modifier
+                        .drawBackdrop(
+                            backdrop = backdrop,
+                            shape = { Capsule() },
+                            effects = {
+                                vibrancy()
+                                colorControls(
+                                    brightness = if (themeColors.isDark) 0f else 0.14f,
+                                    saturation = if (themeColors.isDark) 0.54f else 0.84f
+                                )
+                                blur(8.dp.toPx())
+                                lens(12.dp.toPx(), 24.dp.toPx())
+                            },
+                            highlight = {
+                                Highlight.Default.copy(
+                                    alpha = interactiveHighlight.pressProgress *
+                                        if (themeColors.isDark) 0.18f else 0.68f
+                                )
+                            },
+                            onDrawSurface = {
+                                drawRect(
+                                    if (themeColors.isDark) themeColors.glassStrongSurface
+                                    else themeColors.glassSurface
+                                )
+                            }
+                        )
+                        .then(
+                            if (themeColors.isDark) {
+                                Modifier.border(
+                                    width = 1.dp,
+                                    color = Color.White.copy(alpha = 0.28f),
+                                    shape = CircleShape
+                                )
+                            } else {
+                                Modifier.border(
+                                    width = 1.dp,
+                                    color = Color.White.copy(alpha = 0.82f),
+                                    shape = CircleShape
+                                )
+                            }
+                        )
                 }
             )
             .clip(CircleShape)
@@ -928,29 +1167,37 @@ private fun CourseLiquidIconButton(
             .semantics { this.contentDescription = contentDescription },
         contentAlignment = Alignment.Center
     ) {
-        when (icon) {
-            CourseDialogIcon.EDIT -> Image(
-                painter = painterResource(R.drawable.ic_edit),
-                contentDescription = null,
-                modifier = Modifier.size(20.dp),
-                colorFilter = ColorFilter.tint(accentColor)
-            )
-            CourseDialogIcon.SAVE -> Image(
-                painter = painterResource(R.drawable.ic_check),
-                contentDescription = null,
-                modifier = Modifier.size(20.dp),
-                colorFilter = ColorFilter.tint(accentColor)
-            )
-            CourseDialogIcon.DELETE -> Canvas(Modifier.size(20.dp)) {
-                val stroke = 2.dp.toPx()
-                drawLine(accentColor, Offset(size.width * .25f, size.height * .28f), Offset(size.width * .75f, size.height * .28f), stroke, StrokeCap.Round)
-                drawLine(accentColor, Offset(size.width * .40f, size.height * .18f), Offset(size.width * .60f, size.height * .18f), stroke, StrokeCap.Round)
-                drawLine(accentColor, Offset(size.width * .31f, size.height * .38f), Offset(size.width * .36f, size.height * .82f), stroke, StrokeCap.Round)
-                drawLine(accentColor, Offset(size.width * .69f, size.height * .38f), Offset(size.width * .64f, size.height * .82f), stroke, StrokeCap.Round)
-                drawLine(accentColor, Offset(size.width * .36f, size.height * .82f), Offset(size.width * .64f, size.height * .82f), stroke, StrokeCap.Round)
-                drawLine(accentColor, Offset(size.width * .44f, size.height * .43f), Offset(size.width * .44f, size.height * .70f), stroke * .8f, StrokeCap.Round)
-                drawLine(accentColor, Offset(size.width * .56f, size.height * .43f), Offset(size.width * .56f, size.height * .70f), stroke * .8f, StrokeCap.Round)
-            }
+        CourseDialogIconGlyph(icon = icon, tint = accentColor)
+    }
+}
+
+@Composable
+private fun CourseDialogIconGlyph(
+    icon: CourseDialogIcon,
+    tint: Color
+) {
+    when (icon) {
+        CourseDialogIcon.EDIT -> Image(
+            painter = painterResource(R.drawable.ic_edit),
+            contentDescription = null,
+            modifier = Modifier.size(20.dp),
+            colorFilter = ColorFilter.tint(tint)
+        )
+        CourseDialogIcon.SAVE -> Image(
+            painter = painterResource(R.drawable.ic_check),
+            contentDescription = null,
+            modifier = Modifier.size(20.dp),
+            colorFilter = ColorFilter.tint(tint)
+        )
+        CourseDialogIcon.DELETE -> Canvas(Modifier.size(20.dp)) {
+            val stroke = 2.dp.toPx()
+            drawLine(tint, Offset(size.width * .25f, size.height * .28f), Offset(size.width * .75f, size.height * .28f), stroke, StrokeCap.Round)
+            drawLine(tint, Offset(size.width * .40f, size.height * .18f), Offset(size.width * .60f, size.height * .18f), stroke, StrokeCap.Round)
+            drawLine(tint, Offset(size.width * .31f, size.height * .38f), Offset(size.width * .36f, size.height * .82f), stroke, StrokeCap.Round)
+            drawLine(tint, Offset(size.width * .69f, size.height * .38f), Offset(size.width * .64f, size.height * .82f), stroke, StrokeCap.Round)
+            drawLine(tint, Offset(size.width * .36f, size.height * .82f), Offset(size.width * .64f, size.height * .82f), stroke, StrokeCap.Round)
+            drawLine(tint, Offset(size.width * .44f, size.height * .43f), Offset(size.width * .44f, size.height * .70f), stroke * .8f, StrokeCap.Round)
+            drawLine(tint, Offset(size.width * .56f, size.height * .43f), Offset(size.width * .56f, size.height * .70f), stroke * .8f, StrokeCap.Round)
         }
     }
 }

@@ -17,13 +17,18 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
@@ -58,6 +63,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -86,7 +92,8 @@ internal class LiquidAppearanceDialogView(
     private var pageSnapshot: Bitmap?,
     initialMode: CampusThemeMode,
     initialSystemDark: Boolean,
-    onApply: (CampusThemeMode) -> Unit,
+    initialUiStyle: CampusUiStyle = CampusThemeController.uiStyle,
+    onApply: (CampusThemeMode, CampusUiStyle) -> Unit,
     onDismiss: () -> Unit
 ) : FrameLayout(context) {
     init {
@@ -98,6 +105,7 @@ internal class LiquidAppearanceDialogView(
                     pageSnapshot = pageSnapshot,
                     initialMode = initialMode,
                     initialSystemDark = initialSystemDark,
+                    initialUiStyle = initialUiStyle,
                     onApply = onApply,
                     onDismiss = onDismiss
                 )
@@ -116,18 +124,13 @@ private fun LiquidAppearanceDialog(
     pageSnapshot: Bitmap?,
     initialMode: CampusThemeMode,
     initialSystemDark: Boolean,
-    onApply: (CampusThemeMode) -> Unit,
+    initialUiStyle: CampusUiStyle,
+    onApply: (CampusThemeMode, CampusUiStyle) -> Unit,
     onDismiss: () -> Unit
 ) {
     val themeColors = CampusComposeTheme.colors
     val snapshotImage = remember(pageSnapshot) { pageSnapshot?.asImageBitmap() }
     val backdrop = rememberLayerBackdrop()
-    val appearancePanelColor = themeColors.glassStrongSurface.compositeOver(themeColors.pageBackground)
-    val appearanceSelectorBackdrop = rememberCanvasBackdrop {
-        // The mode selector lives inside the appearance panel. Its glass source
-        // must be that neutral panel surface, not the wallpaper behind the dialog.
-        drawRect(appearancePanelColor)
-    }
     var followSystem by remember { mutableStateOf(initialMode == CampusThemeMode.SYSTEM) }
     var manualMode by remember {
         mutableStateOf(
@@ -142,6 +145,7 @@ private fun LiquidAppearanceDialog(
             }
         )
     }
+    var selectedUiStyle by remember { mutableStateOf(initialUiStyle) }
     var submitted by remember { mutableStateOf(false) }
 
     fun submit() {
@@ -151,8 +155,151 @@ private fun LiquidAppearanceDialog(
             when {
                 followSystem -> CampusThemeMode.SYSTEM
                 else -> manualMode
-            }
+            },
+            selectedUiStyle
         )
+    }
+
+    val appearancePanelColor = themeColors.glassStrongSurface.compositeOver(themeColors.pageBackground)
+    val appearanceSelectorBackdrop = rememberCanvasBackdrop {
+        drawRect(appearancePanelColor)
+    }
+    val useMaterialDialog = themeColors.isMaterialDesign
+
+    if (useMaterialDialog) {
+        val m = themeColors.material
+        MaterialDialogScaffold(
+            onDismiss = onDismiss,
+            maxWidth = 396.dp,
+            horizontalPadding = 24.dp
+        ) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(start = 24.dp, top = 24.dp, end = 24.dp, bottom = 20.dp),
+                verticalArrangement = Arrangement.Top
+            ) {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    BasicText(
+                        "外观",
+                        style = TextStyle(m.onSurface, 22.sp, FontWeight.SemiBold)
+                    )
+                    BasicText(
+                        "自定义界面视觉风格与浅/深色模式",
+                        style = TextStyle(m.onSurfaceVariant, 13.sp, FontWeight.Normal)
+                    )
+                }
+
+                BasicText(
+                    "界面风格",
+                    modifier = Modifier.padding(start = 2.dp, bottom = 8.dp),
+                    style = TextStyle(m.onSurfaceVariant, 12.sp, FontWeight.Medium)
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Max)
+                        .padding(bottom = 14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    UiStyleOptionCard(
+                        title = "LiquidGlass",
+                        subtitle = "通透折射 · 流体光效",
+                        selected = selectedUiStyle == CampusUiStyle.LIQUID_GLASS,
+                        onClick = { selectedUiStyle = CampusUiStyle.LIQUID_GLASS },
+                        modifier = Modifier.weight(1f).fillMaxHeight()
+                    )
+                    UiStyleOptionCard(
+                        title = "Material Design",
+                        subtitle = "谷歌原生 · 层次利落",
+                        selected = selectedUiStyle == CampusUiStyle.MATERIAL_DESIGN,
+                        onClick = { selectedUiStyle = CampusUiStyle.MATERIAL_DESIGN },
+                        modifier = Modifier.weight(1f).fillMaxHeight()
+                    )
+                }
+
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .materialSurface(
+                            shape = RoundedCornerShape(16.dp),
+                            level = MaterialSurfaceLevel.LOW,
+                            border = true
+                        )
+                ) {
+                    AppearanceToggleRow(
+                        title = "跟随系统",
+                        subtitle = "自动匹配设备的浅色或深色外观",
+                        selected = { followSystem },
+                        onSelect = { selected -> followSystem = selected },
+                        enabled = true,
+                        backdrop = appearanceSelectorBackdrop
+                    )
+                }
+
+                AnimatedVisibility(
+                    visible = !followSystem,
+                    enter = fadeIn(tween(200, easing = MaterialEmphasizedDecelerate)) +
+                        expandVertically(tween(260, easing = MaterialEmphasizedDecelerate)),
+                    exit = fadeOut(tween(140, easing = MaterialEmphasizedAccelerate)) +
+                        shrinkVertically(tween(200, easing = MaterialEmphasizedAccelerate))
+                ) {
+                    Column(
+                        Modifier.padding(top = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        BasicText(
+                            "手动外观",
+                            modifier = Modifier.padding(start = 2.dp),
+                            style = TextStyle(m.onSurfaceVariant, 12.sp, FontWeight.Medium)
+                        )
+                        MaterialSegmentedControl(
+                            options = listOf(
+                                CampusThemeMode.LIGHT to "浅色模式",
+                                CampusThemeMode.DARK to "深色模式"
+                            ),
+                            selected = manualMode,
+                            onSelect = { manualMode = it },
+                            height = 46.dp
+                        )
+                    }
+                }
+
+                MaterialHorizontalDivider(Modifier.padding(top = 16.dp))
+
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(top = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    MaterialButton(
+                        onClick = onDismiss,
+                        variant = MaterialButtonVariant.TEXT,
+                        height = 42.dp,
+                        horizontalPadding = 16.dp
+                    ) { fg ->
+                        BasicText("取消", style = TextStyle(fg, 14.sp, FontWeight.SemiBold))
+                    }
+                    MaterialButton(
+                        onClick = ::submit,
+                        variant = MaterialButtonVariant.FILLED,
+                        height = 44.dp,
+                        horizontalPadding = 22.dp
+                    ) { fg ->
+                        BasicText("应用", style = TextStyle(fg, 14.sp, FontWeight.SemiBold))
+                    }
+                }
+            }
+        }
+        return
     }
 
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -180,59 +327,105 @@ private fun LiquidAppearanceDialog(
         )
         Column(
             Modifier
-                .padding(horizontal = 32.dp)
+                .padding(horizontal = 24.dp, vertical = 20.dp)
                 .fillMaxWidth()
-                .widthIn(max = 380.dp)
-                .drawBackdrop(
-                    backdrop = backdrop,
-                    shape = { RoundedRectangle(34.dp) },
-                    effects = {
-                        colorControls(
-                            brightness = if (themeColors.isDark) 0f else 0.14f,
-                            saturation = if (themeColors.isDark) 0.56f else 0.72f
+                .widthIn(max = 396.dp)
+                .then(
+                    if (useMaterialDialog) {
+                        Modifier.materialSurface(
+                            shape = RoundedCornerShape(28.dp),
+                            level = MaterialSurfaceLevel.HIGH,
+                            border = true,
+                            elevationDp = 8.dp
                         )
-                        blur((if (themeColors.isDark) 10.dp else 20.dp).toPx())
-                        lens(10.dp.toPx(), 20.dp.toPx(), depthEffect = true)
-                    },
-                    highlight = {
-                        Highlight.Plain.copy(alpha = if (themeColors.isDark) 0.12f else 1f)
-                    },
-                    shadow = {
-                        Shadow(radius = 12.dp, color = themeColors.shadow)
-                    },
-                    onDrawSurface = { drawRect(themeColors.glassStrongSurface) }
+                    } else {
+                        Modifier.drawBackdrop(
+                            backdrop = backdrop,
+                            shape = { RoundedRectangle(34.dp) },
+                            effects = {
+                                colorControls(
+                                    brightness = if (themeColors.isDark) 0f else 0.14f,
+                                    saturation = if (themeColors.isDark) 0.56f else 0.72f
+                                )
+                                blur((if (themeColors.isDark) 10.dp else 20.dp).toPx())
+                                lens(10.dp.toPx(), 20.dp.toPx(), depthEffect = true)
+                            },
+                            highlight = {
+                                Highlight.Plain.copy(alpha = if (themeColors.isDark) 0.12f else 1f)
+                            },
+                            shadow = {
+                                Shadow(radius = 12.dp, color = themeColors.shadow)
+                            },
+                            onDrawSurface = { drawRect(themeColors.glassStrongSurface) }
+                        )
+                    }
                 )
                 .noIndicationClick {}
+                .verticalScroll(rememberScrollState())
                 .padding(start = 22.dp, top = 22.dp, end = 22.dp, bottom = 20.dp),
             verticalArrangement = Arrangement.Top
         ) {
-            Row(
+            Column(
                 Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 16.dp),
-                verticalAlignment = Alignment.Top
+                    .padding(bottom = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Column(
-                    Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    BasicText(
-                        "外观",
-                        style = TextStyle(themeColors.primaryText, 22.sp, FontWeight.SemiBold)
-                    )
-                    BasicText(
-                        "选择应用的显示模式",
-                        style = TextStyle(themeColors.secondaryText, 13.sp, FontWeight.Normal)
-                    )
-                }
+                BasicText(
+                    "外观",
+                    style = TextStyle(themeColors.primaryText, 22.sp, FontWeight.SemiBold)
+                )
+                BasicText(
+                    "自定义界面视觉风格与浅/深色模式",
+                    style = TextStyle(themeColors.secondaryText, 13.sp, FontWeight.Normal)
+                )
+            }
+
+            BasicText(
+                "界面风格",
+                modifier = Modifier.padding(start = 3.dp, bottom = 8.dp),
+                style = TextStyle(themeColors.secondaryText, 12.sp, FontWeight.Medium)
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Max)
+                    .padding(bottom = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                UiStyleOptionCard(
+                    title = "LiquidGlass",
+                    subtitle = "通透折射 · 流体光效",
+                    selected = selectedUiStyle == CampusUiStyle.LIQUID_GLASS,
+                    onClick = { selectedUiStyle = CampusUiStyle.LIQUID_GLASS },
+                    modifier = Modifier.weight(1f).fillMaxHeight()
+                )
+                UiStyleOptionCard(
+                    title = "Material Design",
+                    subtitle = "谷歌原生 · 层次利落",
+                    selected = selectedUiStyle == CampusUiStyle.MATERIAL_DESIGN,
+                    onClick = { selectedUiStyle = CampusUiStyle.MATERIAL_DESIGN },
+                    modifier = Modifier.weight(1f).fillMaxHeight()
+                )
             }
 
             Box(
                 Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(themeColors.glassSubtleSurface)
-                    .border(1.dp, themeColors.glassOutline, RoundedCornerShape(22.dp))
+                    .then(
+                        if (useMaterialDialog) {
+                            Modifier.materialSurface(
+                                shape = RoundedCornerShape(18.dp),
+                                level = MaterialSurfaceLevel.LOW,
+                                border = true
+                            )
+                        } else {
+                            Modifier
+                                .clip(RoundedCornerShape(22.dp))
+                                .background(themeColors.glassSubtleSurface)
+                                .border(1.dp, themeColors.glassOutline, RoundedCornerShape(22.dp))
+                        }
+                    )
             ) {
                 AppearanceToggleRow(
                     title = "跟随系统",
@@ -250,19 +443,31 @@ private fun LiquidAppearanceDialog(
                 exit = fadeOut(tween(140)) + shrinkVertically(tween(210))
             ) {
                 Column(
-                    Modifier.padding(top = 16.dp),
+                    Modifier.padding(top = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     BasicText(
                         "手动外观",
                         modifier = Modifier.padding(start = 3.dp),
-                        style = TextStyle(themeColors.secondaryText, 12.sp, FontWeight.Normal)
+                        style = TextStyle(themeColors.secondaryText, 12.sp, FontWeight.Medium)
                     )
-                    AppearanceLiquidModeSelector(
-                        selectedMode = manualMode,
-                        onModeSelected = { manualMode = it },
-                        backdrop = appearanceSelectorBackdrop
-                    )
+                    if (useMaterialDialog) {
+                        MaterialSegmentedControl(
+                            options = listOf(
+                                CampusThemeMode.LIGHT to "浅色模式",
+                                CampusThemeMode.DARK to "深色模式"
+                            ),
+                            selected = manualMode,
+                            onSelect = { manualMode = it },
+                            height = 46.dp
+                        )
+                    } else {
+                        AppearanceLiquidModeSelector(
+                            selectedMode = manualMode,
+                            onModeSelected = { manualMode = it },
+                            backdrop = appearanceSelectorBackdrop
+                        )
+                    }
                 }
             }
 
@@ -286,7 +491,7 @@ private fun LiquidAppearanceDialog(
                     enabled = true,
                     onClick = onDismiss,
                     modifier = Modifier.weight(1f),
-                    height = 54.dp
+                    height = 50.dp
                 )
                 CampusLiquidButton(
                     onClick = ::submit,
@@ -297,12 +502,110 @@ private fun LiquidAppearanceDialog(
                     deformationHorizontalPadding = 0.dp,
                     deformationVerticalPadding = 0.dp,
                     modifier = Modifier.weight(1f),
-                    height = 54.dp
+                    height = 50.dp
                 ) {
-                    BasicText("应用", style = TextStyle(Color.White, 16.sp, FontWeight.SemiBold))
+                    BasicText(
+                        "应用",
+                        style = TextStyle(
+                            color = if (useMaterialDialog) themeColors.material.onPrimary else Color.White,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    )
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun UiStyleOptionCard(
+    title: String,
+    subtitle: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val themeColors = CampusComposeTheme.colors
+    val m = themeColors.material
+    val shape = RoundedCornerShape(16.dp)
+    val bgColor = when {
+        themeColors.isMaterialDesign && selected -> m.primaryContainer.copy(alpha = if (themeColors.isDark) 0.56f else 0.78f)
+        themeColors.isMaterialDesign -> m.surfaceContainerLow
+        selected -> themeColors.accent.copy(alpha = if (themeColors.isDark) 0.18f else 0.12f)
+        else -> themeColors.glassSubtleSurface
+    }
+    val borderColor = when {
+        selected -> themeColors.accent
+        themeColors.isMaterialDesign -> m.outlineVariant
+        else -> themeColors.glassOutline
+    }
+    Column(
+        modifier = modifier
+            .clip(shape)
+            .background(bgColor, shape)
+            .border(if (selected) 2.dp else 1.dp, borderColor, shape)
+            .then(
+                if (themeColors.isMaterialDesign) {
+                    Modifier.materialRippleClickable(
+                        rippleColor = if (selected) m.onPrimaryContainer else m.onSurface,
+                        role = Role.RadioButton,
+                        onClick = onClick
+                    )
+                } else {
+                    Modifier.clickable(onClick = onClick)
+                }
+            )
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            BasicText(
+                title,
+                modifier = Modifier.weight(1f, fill = false),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = TextStyle(
+                    color = if (themeColors.isMaterialDesign && selected) m.onPrimaryContainer else themeColors.primaryText,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            )
+            if (selected) {
+                Box(
+                    Modifier
+                        .padding(start = 6.dp)
+                        .size(16.dp)
+                        .clip(CircleShape)
+                        .background(themeColors.accent),
+                    contentAlignment = Alignment.Center
+                ) {
+                    BasicText(
+                        "✓",
+                        style = TextStyle(
+                            color = if (themeColors.isMaterialDesign) m.onPrimary else Color.White,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    )
+                }
+            }
+        }
+        BasicText(
+            subtitle,
+            style = TextStyle(
+                color = if (themeColors.isMaterialDesign && selected) {
+                    m.onPrimaryContainer.copy(alpha = 0.8f)
+                } else {
+                    themeColors.secondaryText
+                },
+                fontSize = 11.sp
+            )
+        )
     }
 }
 
@@ -344,12 +647,20 @@ private fun AppearanceToggleRow(
                 )
             )
         }
-        LiquidSettingsToggle(
-            selected = selected,
-            onSelect = onSelect,
-            backdrop = backdrop,
-            enabled = enabled
-        )
+        if (themeColors.isMaterialDesign) {
+            MaterialSwitch(
+                checked = selected(),
+                onCheckedChange = onSelect,
+                enabled = enabled
+            )
+        } else {
+            LiquidSettingsToggle(
+                selected = selected,
+                onSelect = onSelect,
+                backdrop = backdrop,
+                enabled = enabled
+            )
+        }
     }
 }
 

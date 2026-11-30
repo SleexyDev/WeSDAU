@@ -26,6 +26,15 @@ internal fun CampusLoadingSpinner(
     strokeWidth: Dp = 4.dp,
     color: Color = CampusComposeTheme.colors.accent
 ) {
+    val themeColors = CampusComposeTheme.colors
+    if (themeColors.isMaterialDesign) {
+        MaterialCircularProgressIndicator(
+            size = size,
+            strokeWidth = strokeWidth,
+            color = if (color == themeColors.accent) themeColors.material.primary else color
+        )
+        return
+    }
     val transition = rememberInfiniteTransition(label = label)
     val rotation by transition.animateFloat(
         initialValue = 0f,

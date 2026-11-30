@@ -287,6 +287,10 @@ private fun TrainingPlanSummaryCard(
     shadow: Shadow?
 ) {
     val themeColors = CampusComposeTheme.colors
+    val isMaterial = themeColors.isMaterialDesign
+    val cardPrimary = if (isMaterial) themeColors.material.onSurface else primary
+    val cardSecondary = if (isMaterial) themeColors.material.onSurfaceVariant else secondary
+    val cardShadow = if (isMaterial) null else shadow
     val required = summary.requiredCredits.toDoubleOrNull() ?: 0.0
     val completed = summary.completedCredits.toDoubleOrNull() ?: 0.0
     val progress = if (required > 0) (completed / required).coerceIn(0.0, 1.0) else 0.0
@@ -294,24 +298,36 @@ private fun TrainingPlanSummaryCard(
     Column(
         Modifier
             .fillMaxWidth()
-            .drawBackdrop(
-                backdrop = backdrop,
-                shape = { shape },
-                effects = {
-                    vibrancy()
-                    lens(16.dp.toPx(), 32.dp.toPx())
-                },
-                shadow = null,
-                highlight = {
-                    Highlight.Default.copy(alpha = if (themeColors.isDark) 0.18f else 0.56f)
-                },
-                onDrawSurface = {
-                    drawRect(
-                        when {
-                            hasCustomBackground && themeColors.isDark -> Color.White.copy(alpha = 0.14f)
-                            hasCustomBackground -> Color.White.copy(alpha = 0.22f)
-                            themeColors.isDark -> Color.White.copy(alpha = 0.085f)
-                            else -> Color.White.copy(alpha = 0.15f)
+            .then(
+                if (isMaterial) {
+                    Modifier.materialSurface(
+                        shape = androidx.compose.foundation.shape.RoundedCornerShape(24.dp),
+                        level = MaterialSurfaceLevel.HIGH,
+                        border = true,
+                        elevationDp = if (themeColors.isDark) 0.dp else 2.dp,
+                        translucentOverWallpaper = hasCustomBackground
+                    )
+                } else {
+                    Modifier.drawBackdrop(
+                        backdrop = backdrop,
+                        shape = { shape },
+                        effects = {
+                            vibrancy()
+                            lens(16.dp.toPx(), 32.dp.toPx())
+                        },
+                        shadow = null,
+                        highlight = {
+                            Highlight.Default.copy(alpha = if (themeColors.isDark) 0.18f else 0.56f)
+                        },
+                        onDrawSurface = {
+                            drawRect(
+                                when {
+                                    hasCustomBackground && themeColors.isDark -> Color.White.copy(alpha = 0.14f)
+                                    hasCustomBackground -> Color.White.copy(alpha = 0.22f)
+                                    themeColors.isDark -> Color.White.copy(alpha = 0.085f)
+                                    else -> Color.White.copy(alpha = 0.15f)
+                                }
+                            )
                         }
                     )
                 }
@@ -323,19 +339,19 @@ private fun TrainingPlanSummaryCard(
             BasicText(
                 "总体完成度",
                 modifier = Modifier.weight(1f),
-                style = TextStyle(primary, 19.sp, FontWeight.Bold, shadow = shadow)
+                style = TextStyle(cardPrimary, 19.sp, FontWeight.Bold, shadow = cardShadow)
             )
             BasicText(
                 "${(progress * 100).roundToInt()}%",
-                style = TextStyle(themeColors.accent, 27.sp, FontWeight.ExtraBold, shadow = shadow)
+                style = TextStyle(themeColors.accent, 27.sp, FontWeight.ExtraBold, shadow = cardShadow)
             )
         }
         TrainingPlanProgress(progress.toFloat(), themeColors.accent)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-            PlanMetric("要求", summary.requiredCredits, primary, secondary, shadow, Modifier.weight(1f))
-            PlanMetric("已修", summary.completedCredits, primary, secondary, shadow, Modifier.weight(1f))
-            PlanMetric("正修", summary.currentCredits, primary, secondary, shadow, Modifier.weight(1f))
-            PlanMetric("未修", summary.remainingCredits, primary, secondary, shadow, Modifier.weight(1f))
+            PlanMetric("要求", summary.requiredCredits, cardPrimary, cardSecondary, cardShadow, Modifier.weight(1f))
+            PlanMetric("已修", summary.completedCredits, cardPrimary, cardSecondary, cardShadow, Modifier.weight(1f))
+            PlanMetric("正修", summary.currentCredits, cardPrimary, cardSecondary, cardShadow, Modifier.weight(1f))
+            PlanMetric("未修", summary.remainingCredits, cardPrimary, cardSecondary, cardShadow, Modifier.weight(1f))
         }
     }
 }
@@ -350,6 +366,10 @@ private fun TrainingPlanCategoryCard(
     shadow: Shadow?
 ) {
     val themeColors = CampusComposeTheme.colors
+    val isMaterial = themeColors.isMaterialDesign
+    val cardPrimary = if (isMaterial) themeColors.material.onSurface else primary
+    val cardSecondary = if (isMaterial) themeColors.material.onSurfaceVariant else secondary
+    val cardShadow = if (isMaterial) null else shadow
     val required = item.requiredCredits.toDoubleOrNull() ?: 0.0
     val completed = item.completedCredits.toDoubleOrNull() ?: 0.0
     val progress = if (required > 0) (completed / required).coerceIn(0.0, 1.0) else 0.0
@@ -392,24 +412,36 @@ private fun TrainingPlanCategoryCard(
     Column(
         Modifier
             .fillMaxWidth()
-            .drawBackdrop(
-                backdrop = backdrop,
-                shape = { shape },
-                effects = {
-                    vibrancy()
-                    lens(16.dp.toPx(), 32.dp.toPx())
-                },
-                shadow = null,
-                highlight = {
-                    Highlight.Default.copy(alpha = if (themeColors.isDark) 0.18f else 0.54f)
-                },
-                onDrawSurface = {
-                    drawRect(
-                        when {
-                            hasCustomBackground && themeColors.isDark -> Color.White.copy(alpha = 0.14f)
-                            hasCustomBackground -> Color.White.copy(alpha = 0.22f)
-                            themeColors.isDark -> Color.White.copy(alpha = 0.085f)
-                            else -> Color.White.copy(alpha = 0.15f)
+            .then(
+                if (themeColors.isMaterialDesign) {
+                    Modifier.materialSurface(
+                        shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp),
+                        level = MaterialSurfaceLevel.LOW,
+                        border = true,
+                        elevationDp = if (themeColors.isDark) 0.dp else 1.dp,
+                        translucentOverWallpaper = hasCustomBackground
+                    )
+                } else {
+                    Modifier.drawBackdrop(
+                        backdrop = backdrop,
+                        shape = { shape },
+                        effects = {
+                            vibrancy()
+                            lens(16.dp.toPx(), 32.dp.toPx())
+                        },
+                        shadow = null,
+                        highlight = {
+                            Highlight.Default.copy(alpha = if (themeColors.isDark) 0.18f else 0.54f)
+                        },
+                        onDrawSurface = {
+                            drawRect(
+                                when {
+                                    hasCustomBackground && themeColors.isDark -> Color.White.copy(alpha = 0.14f)
+                                    hasCustomBackground -> Color.White.copy(alpha = 0.22f)
+                                    themeColors.isDark -> Color.White.copy(alpha = 0.085f)
+                                    else -> Color.White.copy(alpha = 0.15f)
+                                }
+                            )
                         }
                     )
                 }
@@ -442,7 +474,7 @@ private fun TrainingPlanCategoryCard(
                     modifier = Modifier.weight(1f, fill = false),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    style = TextStyle(primary, 18.sp, FontWeight.Bold, shadow = shadow)
+                    style = TextStyle(cardPrimary, 18.sp, FontWeight.Bold, shadow = cardShadow)
                 )
                 categoryCodes.forEach { code ->
                     TrainingPlanCategoryTag(code = code, accent = accent)
@@ -450,7 +482,7 @@ private fun TrainingPlanCategoryCard(
             }
             BasicText(
                 "${(progress * 100).roundToInt()}%",
-                style = TextStyle(accent, 18.sp, FontWeight.ExtraBold, shadow = shadow)
+                style = TextStyle(accent, 18.sp, FontWeight.ExtraBold, shadow = cardShadow)
             )
             if (expandable) {
                 Canvas(
@@ -480,10 +512,10 @@ private fun TrainingPlanCategoryCard(
         }
         TrainingPlanProgress(progress.toFloat(), accent)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            PlanMetric("要求", item.requiredCredits, primary, secondary, shadow, Modifier.weight(1f))
-            PlanMetric("已修", item.completedCredits, primary, secondary, shadow, Modifier.weight(1f))
-            PlanMetric("正修", item.currentCredits, primary, secondary, shadow, Modifier.weight(1f))
-            PlanMetric("未修", item.remainingCredits, primary, secondary, shadow, Modifier.weight(1f))
+            PlanMetric("要求", item.requiredCredits, cardPrimary, cardSecondary, cardShadow, Modifier.weight(1f))
+            PlanMetric("已修", item.completedCredits, cardPrimary, cardSecondary, cardShadow, Modifier.weight(1f))
+            PlanMetric("正修", item.currentCredits, cardPrimary, cardSecondary, cardShadow, Modifier.weight(1f))
+            PlanMetric("未修", item.remainingCredits, cardPrimary, cardSecondary, cardShadow, Modifier.weight(1f))
         }
         AnimatedVisibility(
             visible = expanded,
@@ -513,7 +545,7 @@ private fun TrainingPlanCategoryCard(
                 )
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     visibleSubjects.forEachIndexed { index, subject ->
-                        TrainingPlanSubjectRow(subject, primary, secondary, shadow)
+                        TrainingPlanSubjectRow(subject, cardPrimary, cardSecondary, cardShadow)
                         if (index < visibleSubjects.lastIndex) {
                             Box(
                                 Modifier
@@ -755,22 +787,33 @@ private fun TrainingPlanMessageCard(
         Modifier
             .fillMaxWidth()
             .heightIn(min = 210.dp)
-            .drawBackdrop(
-                backdrop = backdrop,
-                shape = { RoundedRectangle(24.dp) },
-                effects = {
-                    colorControls(
-                        brightness = if (themeColors.isDark) 0f else 0.12f,
-                        saturation = if (themeColors.isDark) 0.50f else 0.76f
+            .then(
+                if (themeColors.isMaterialDesign) {
+                    Modifier.materialSurface(
+                        shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
+                        level = MaterialSurfaceLevel.LOW,
+                        border = true,
+                        elevationDp = if (themeColors.isDark) 0.dp else 2.dp
                     )
-                    blur((if (themeColors.isDark) 9.dp else 14.dp).toPx())
-                    lens(14.dp.toPx(), 28.dp.toPx())
-                },
-                shadow = null,
-                highlight = {
-                    Highlight.Default.copy(alpha = if (themeColors.isDark) 0.10f else 0.44f)
-                },
-                onDrawSurface = { drawRect(themeColors.glassSurface) }
+                } else {
+                    Modifier.drawBackdrop(
+                        backdrop = backdrop,
+                        shape = { RoundedRectangle(24.dp) },
+                        effects = {
+                            colorControls(
+                                brightness = if (themeColors.isDark) 0f else 0.12f,
+                                saturation = if (themeColors.isDark) 0.50f else 0.76f
+                            )
+                            blur((if (themeColors.isDark) 9.dp else 14.dp).toPx())
+                            lens(14.dp.toPx(), 28.dp.toPx())
+                        },
+                        shadow = null,
+                        highlight = {
+                            Highlight.Default.copy(alpha = if (themeColors.isDark) 0.10f else 0.44f)
+                        },
+                        onDrawSurface = { drawRect(themeColors.glassSurface) }
+                    )
+                }
             )
             .padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,

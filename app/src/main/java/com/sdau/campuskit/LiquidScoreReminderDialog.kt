@@ -26,10 +26,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -111,6 +113,121 @@ private fun LiquidScoreReminderDialog(
         }
     }
 
+    val isMaterial = themeColors.isMaterialDesign
+    if (isMaterial) {
+        val m = themeColors.material
+        MaterialDialogScaffold(
+            onDismiss = onDismiss,
+            maxWidth = 380.dp,
+            horizontalPadding = 28.dp
+        ) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                BasicText(
+                    "成绩更新提醒（Beta功能）",
+                    style = TextStyle(m.onSurface, 20.sp, FontWeight.SemiBold)
+                )
+                BasicText(
+                    "开启后自动在后台检查是否发布新成绩",
+                    style = TextStyle(m.onSurfaceVariant, 13.sp, FontWeight.Normal)
+                )
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .materialSurface(
+                            shape = RoundedCornerShape(16.dp),
+                            level = MaterialSurfaceLevel.LOW,
+                            border = true
+                        )
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f).padding(end = 14.dp)) {
+                        BasicText(
+                            "成绩更新提醒",
+                            style = TextStyle(m.onSurface, 15.sp, FontWeight.Medium)
+                        )
+                        Row(
+                            Modifier.padding(top = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            BasicText(
+                                if (enabled.value) "已开启" else "已关闭",
+                                style = TextStyle(m.onSurfaceVariant, 12.sp, FontWeight.Normal)
+                            )
+                            MaterialSectionChip(
+                                label = "${scoreUpdateIntervalLabel(intervalMinutes.value)} ›",
+                                selected = true,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .materialRippleClickable(
+                                        rippleColor = m.onSecondaryContainer,
+                                        role = Role.Button,
+                                        onClick = onIntervalClick
+                                    )
+                            )
+                        }
+                    }
+                    MaterialSwitch(
+                        checked = enabled.value,
+                        onCheckedChange = onToggle
+                    )
+                }
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .materialSurface(
+                            shape = RoundedCornerShape(16.dp),
+                            level = MaterialSurfaceLevel.LOW,
+                            border = true
+                        )
+                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        BasicText(
+                            "查询结果",
+                            modifier = Modifier.weight(0.8f),
+                            style = TextStyle(m.onSurface, 15.sp, FontWeight.Medium)
+                        )
+                        BasicText(
+                            "上次查询：${formatScoreCheckTime(queryStatus.lastCheckAt)}",
+                            modifier = Modifier.weight(1.35f),
+                            style = TextStyle(m.onSurfaceVariant, 11.sp, FontWeight.Normal)
+                        )
+                    }
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                        ScoreQueryMetric(
+                            label = "已发布",
+                            value = "${queryStatus.publishedCount} 门",
+                            modifier = Modifier.weight(0.8f)
+                        )
+                        ScoreQueryMetric(
+                            label = "上次发布时间",
+                            value = formatScorePublishTime(queryStatus.lastPublishedAt),
+                            modifier = Modifier.weight(1.35f)
+                        )
+                    }
+                }
+            }
+        }
+        return
+    }
+
     Box(Modifier.fillMaxSize()) {
         Box(
             Modifier
@@ -136,31 +253,43 @@ private fun LiquidScoreReminderDialog(
                 .clickable(interactionSource = null, indication = null, onClick = onDismiss)
         )
 
+        val isMaterial = themeColors.isMaterialDesign
         Column(
             Modifier
                 .align(Alignment.Center)
                 .padding(horizontal = 28.dp)
                 .widthIn(max = 380.dp)
                 .fillMaxWidth()
-                .drawBackdrop(
-                    backdrop = backdrop,
-                    shape = { RoundedRectangle(28.dp) },
-                    effects = {
-                        vibrancy()
-                        if (themeColors.isDark) {
-                            colorControls(brightness = 0f, saturation = 0.48f)
-                        }
-                        blur(14.dp.toPx())
-                        lens(10.dp.toPx(), 24.dp.toPx())
-                    },
-                    shadow = null,
-                    highlight = {
-                        Highlight.Default.copy(alpha = if (themeColors.isDark) 0.12f else 0.56f)
-                    },
-                    onDrawSurface = {
-                        drawRect(
-                            if (themeColors.isDark) themeColors.glassSurface.copy(alpha = 0.92f)
-                            else Color.White.copy(alpha = 0.30f)
+                .then(
+                    if (isMaterial) {
+                        Modifier.materialSurface(
+                            shape = RoundedCornerShape(28.dp),
+                            level = MaterialSurfaceLevel.HIGH,
+                            border = true,
+                            elevationDp = 8.dp
+                        )
+                    } else {
+                        Modifier.drawBackdrop(
+                            backdrop = backdrop,
+                            shape = { RoundedRectangle(28.dp) },
+                            effects = {
+                                vibrancy()
+                                if (themeColors.isDark) {
+                                    colorControls(brightness = 0f, saturation = 0.48f)
+                                }
+                                blur(14.dp.toPx())
+                                lens(10.dp.toPx(), 24.dp.toPx())
+                            },
+                            shadow = null,
+                            highlight = {
+                                Highlight.Default.copy(alpha = if (themeColors.isDark) 0.12f else 0.56f)
+                            },
+                            onDrawSurface = {
+                                drawRect(
+                                    if (themeColors.isDark) themeColors.glassSurface.copy(alpha = 0.92f)
+                                    else Color.White.copy(alpha = 0.30f)
+                                )
+                            }
                         )
                     }
                 )
@@ -180,8 +309,19 @@ private fun LiquidScoreReminderDialog(
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .background(themeColors.glassSubtleSurface, RoundedCornerShape(22.dp))
-                    .border(1.dp, themeColors.glassOutline, RoundedCornerShape(22.dp))
+                    .then(
+                        if (isMaterial) {
+                            Modifier.materialSurface(
+                                shape = RoundedCornerShape(18.dp),
+                                level = MaterialSurfaceLevel.LOW,
+                                border = true
+                            )
+                        } else {
+                            Modifier
+                                .background(themeColors.glassSubtleSurface, RoundedCornerShape(22.dp))
+                                .border(1.dp, themeColors.glassOutline, RoundedCornerShape(22.dp))
+                        }
+                    )
                     .padding(horizontal = 16.dp, vertical = 15.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
@@ -211,19 +351,37 @@ private fun LiquidScoreReminderDialog(
                         )
                     }
                 }
-                LiquidSettingsToggle(
-                    selected = { enabled.value },
-                    onSelect = onToggle,
-                    backdrop = panelBackdrop,
-                    enabled = true
-                )
+                if (isMaterial) {
+                    MaterialSwitch(
+                        checked = enabled.value,
+                        onCheckedChange = onToggle
+                    )
+                } else {
+                    LiquidSettingsToggle(
+                        selected = { enabled.value },
+                        onSelect = onToggle,
+                        backdrop = panelBackdrop,
+                        enabled = true
+                    )
+                }
             }
 
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .background(themeColors.glassSubtleSurface, RoundedCornerShape(18.dp))
-                    .border(1.dp, themeColors.glassOutline, RoundedCornerShape(18.dp))
+                    .then(
+                        if (isMaterial) {
+                            Modifier.materialSurface(
+                                shape = RoundedCornerShape(18.dp),
+                                level = MaterialSurfaceLevel.LOW,
+                                border = true
+                            )
+                        } else {
+                            Modifier
+                                .background(themeColors.glassSubtleSurface, RoundedCornerShape(18.dp))
+                                .border(1.dp, themeColors.glassOutline, RoundedCornerShape(18.dp))
+                        }
+                    )
                     .padding(horizontal = 16.dp, vertical = 13.dp)
             ) {
                 Row(

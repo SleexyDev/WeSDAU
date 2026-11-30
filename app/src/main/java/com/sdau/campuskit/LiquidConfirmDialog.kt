@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -99,6 +100,54 @@ private fun LiquidConfirmDialog(
     val secondaryColor = contentColor.copy(alpha = 0.70f)
     val snapshotImage = remember(pageSnapshot) { pageSnapshot?.asImageBitmap() }
     val backdrop = rememberLayerBackdrop()
+    val isMaterial = themeColors.isMaterialDesign
+
+    if (isMaterial) {
+        val m = themeColors.material
+        MaterialDialogScaffold(
+            onDismiss = onDismiss,
+            maxWidth = 360.dp,
+            horizontalPadding = 28.dp
+        ) {
+            BasicText(
+                title,
+                modifier = Modifier.padding(start = 24.dp, top = 24.dp, end = 24.dp),
+                style = TextStyle(m.onSurface, 22.sp, FontWeight.SemiBold)
+            )
+            BasicText(
+                message,
+                modifier = Modifier.padding(start = 24.dp, top = 12.dp, end = 24.dp),
+                style = TextStyle(m.onSurfaceVariant, 15.sp, lineHeight = 22.sp)
+            )
+            Row(
+                Modifier
+                    .padding(start = 24.dp, top = 22.dp, end = 24.dp, bottom = 22.dp)
+                    .fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (showCancel) {
+                    MaterialButton(
+                        onClick = cancelAction ?: onDismiss,
+                        variant = MaterialButtonVariant.TEXT,
+                        height = 40.dp,
+                        horizontalPadding = 14.dp
+                    ) { fg ->
+                        BasicText(cancelLabel, style = TextStyle(fg, 14.sp, FontWeight.SemiBold))
+                    }
+                }
+                MaterialButton(
+                    onClick = onConfirm,
+                    variant = MaterialButtonVariant.FILLED,
+                    height = 42.dp,
+                    horizontalPadding = 20.dp
+                ) { fg ->
+                    BasicText(confirmLabel, style = TextStyle(fg, 14.sp, FontWeight.SemiBold))
+                }
+            }
+        }
+        return
+    }
 
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Box(Modifier.fillMaxSize().layerBackdrop(backdrop)) {
@@ -126,31 +175,43 @@ private fun LiquidConfirmDialog(
                 )
         )
 
+        val isMaterial = themeColors.isMaterialDesign
         Column(
             Modifier
-                .padding(horizontal = 40.dp)
+                .padding(horizontal = if (isMaterial) 28.dp else 40.dp)
                 .fillMaxWidth()
                 .widthIn(max = 360.dp)
-                .drawBackdrop(
-                    backdrop = backdrop,
-                    shape = { RoundedRectangle(48.dp) },
-                    effects = {
-                        colorControls(
-                            brightness = if (themeColors.isDark) 0f else 0.08f,
-                            saturation = if (themeColors.isDark) 0.54f else 1.35f
+                .then(
+                    if (isMaterial) {
+                        Modifier.materialSurface(
+                            shape = RoundedCornerShape(28.dp),
+                            level = MaterialSurfaceLevel.HIGH,
+                            border = true,
+                            elevationDp = 8.dp
                         )
-                        blur((if (themeColors.isDark) 8.dp else 12.dp).toPx())
-                        lens(24.dp.toPx(), 48.dp.toPx(), depthEffect = true)
-                    },
-                    highlight = {
-                        Highlight.Plain.copy(alpha = if (themeColors.isDark) 0.12f else 1f)
-                    },
-                    onDrawSurface = {
-                        drawRect(
-                            if (themeColors.isDark) {
-                                Color(0xFF2B2B2E).copy(alpha = 0.58f)
-                            } else {
-                                Color(0xFFFAFAFA).copy(alpha = 0.55f)
+                    } else {
+                        Modifier.drawBackdrop(
+                            backdrop = backdrop,
+                            shape = { RoundedRectangle(48.dp) },
+                            effects = {
+                                colorControls(
+                                    brightness = if (themeColors.isDark) 0f else 0.08f,
+                                    saturation = if (themeColors.isDark) 0.54f else 1.35f
+                                )
+                                blur((if (themeColors.isDark) 8.dp else 12.dp).toPx())
+                                lens(24.dp.toPx(), 48.dp.toPx(), depthEffect = true)
+                            },
+                            highlight = {
+                                Highlight.Plain.copy(alpha = if (themeColors.isDark) 0.12f else 1f)
+                            },
+                            onDrawSurface = {
+                                drawRect(
+                                    if (themeColors.isDark) {
+                                        Color(0xFF2B2B2E).copy(alpha = 0.58f)
+                                    } else {
+                                        Color(0xFFFAFAFA).copy(alpha = 0.55f)
+                                    }
+                                )
                             }
                         )
                     }
@@ -181,7 +242,7 @@ private fun LiquidConfirmDialog(
                         enabled = true,
                         onClick = cancelAction ?: onDismiss,
                         modifier = Modifier.weight(1f),
-                        height = 52.dp
+                        height = 50.dp
                     )
                 }
                 CampusLiquidButton(
@@ -193,9 +254,16 @@ private fun LiquidConfirmDialog(
                     deformationHorizontalPadding = 0.dp,
                     deformationVerticalPadding = 0.dp,
                     modifier = Modifier.weight(1f),
-                    height = 52.dp
+                    height = 50.dp
                 ) {
-                    BasicText(confirmLabel, style = TextStyle(Color.White, 16.sp, FontWeight.Medium))
+                    BasicText(
+                        confirmLabel,
+                        style = TextStyle(
+                            if (isMaterial) themeColors.material.onPrimary else Color.White,
+                            16.sp,
+                            FontWeight.Medium
+                        )
+                    )
                 }
             }
         }

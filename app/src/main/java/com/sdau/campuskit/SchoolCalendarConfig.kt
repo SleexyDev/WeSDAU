@@ -47,7 +47,8 @@ internal object SchoolCalendarConfig {
     private const val KEY_RAW = "raw_text"
     private const val KEY_SYNCED_AT = "synced_at"
     private const val KEY_LOCAL_TERMS = "local_terms"
-    private const val STALE_MILLIS = 6L * 60L * 60L * 1000L
+    private const val STALE_MILLIS = 10L * 60L * 1000L
+    private const val AUTO_REFRESH_INTERVAL_MILLIS = 10L * 60L * 1000L
     private const val CONNECT_TIMEOUT_MILLIS = 8_000
     private const val READ_TIMEOUT_MILLIS = 12_000
 
@@ -57,6 +58,17 @@ internal object SchoolCalendarConfig {
     private val refreshing = AtomicBoolean(false)
     private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
     private val updateCallbacks = CopyOnWriteArrayList<(Boolean) -> Unit>()
+    private val changeCallbacks = CopyOnWriteArrayList<() -> Unit>()
+    private var autoRefreshAppContext: Context? = null
+    private var autoRefreshListener: (() -> Unit)? = null
+    private val autoRefreshRunnable = object : Runnable {
+        override fun run() {
+            val ctx = autoRefreshAppContext ?: return
+            val listener = autoRefreshListener ?: return
+            refreshAsync(ctx, force = false, onChanged = listener)
+            mainHandler.postDelayed(this, AUTO_REFRESH_INTERVAL_MILLIS)
+        }
+    }
 
     @Volatile
     private var snapshot: SchoolCalendarSnapshot? = null
@@ -128,9 +140,28 @@ internal object SchoolCalendarConfig {
      * arrives while a refresh is already in flight is still notified, so the week
      * number corrects itself instead of waiting for the next day boundary.
      */
+    fun startAutoRefresh(context: Context, onChanged: () -> Unit) {
+        val appContext = context.applicationContext ?: return
+        stopAutoRefresh()
+        autoRefreshAppContext = appContext
+        autoRefreshListener = onChanged
+        if (isStale(appContext)) {
+            refreshAsync(appContext, force = false, onChanged = onChanged)
+        }
+        mainHandler.postDelayed(autoRefreshRunnable, AUTO_REFRESH_INTERVAL_MILLIS)
+    }
+
+    fun stopAutoRefresh() {
+        mainHandler.removeCallbacks(autoRefreshRunnable)
+        autoRefreshListener?.let { changeCallbacks.remove(it) }
+        autoRefreshListener = null
+        autoRefreshAppContext = null
+    }
+
     fun refreshAsync(
         context: Context,
         force: Boolean = false,
+        onChanged: (() -> Unit)? = null,
         onResult: ((Boolean) -> Unit)? = null
     ) {
         val appContext = context.applicationContext ?: return
@@ -139,9 +170,11 @@ internal object SchoolCalendarConfig {
             return
         }
         onResult?.let { updateCallbacks.add(it) }
+        onChanged?.let { if (!changeCallbacks.contains(it)) changeCallbacks.add(it) }
         if (!refreshing.compareAndSet(false, true)) return
         executor.execute {
             var applied = false
+            var changed = false
             try {
                 val remote = download() ?: return@execute
                 val parsed = SchoolCalendarParser.parse(remote)
@@ -150,6 +183,8 @@ internal object SchoolCalendarConfig {
                     Log.w(TAG, "Remote calendar has no term start dates; keeping the cached copy")
                     return@execute
                 }
+                val previousSnapshot = snapshot
+                changed = previousSnapshot == null || parsed != previousSnapshot
                 snapshot = parsed
                 preferences(appContext).edit()
                     .putString(KEY_RAW, remote)
@@ -163,9 +198,12 @@ internal object SchoolCalendarConfig {
                 // Always drain the listeners: they hold a screen reference.
                 val callbacks = updateCallbacks.toList()
                 updateCallbacks.clear()
-                if (callbacks.isNotEmpty()) {
+                val listeners = if (changed) changeCallbacks.toList() else emptyList()
+                changeCallbacks.clear()
+                if (callbacks.isNotEmpty() || listeners.isNotEmpty()) {
                     mainHandler.post {
                         callbacks.forEach { callback -> runCatching { callback(applied) } }
+                        listeners.forEach { listener -> runCatching { listener() } }
                     }
                 }
             }

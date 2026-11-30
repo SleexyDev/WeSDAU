@@ -18,9 +18,10 @@ internal object PocketBaseTelemetry {
     private const val KEY_LAST_PING_DAY = "last_ping_day"
     private const val KEY_PENDING_CRASH = "pending_crash"
     private const val KEY_HEARTBEAT_RECORD_ID = "heartbeat_record_id"
+    private const val KEY_UNCLOUD_MODE = "uncloud_mode"
     private const val ERROR_THROTTLE_MILLIS = 5L * 60L * 1000L
-    private const val HEARTBEAT_INTERVAL_MILLIS = 90L * 1000L
-    private const val HEARTBEAT_MIN_GAP_MILLIS = 30L * 1000L
+    private const val HEARTBEAT_INTERVAL_MILLIS = 60L * 1000L
+    private const val HEARTBEAT_MIN_GAP_MILLIS = 20L * 1000L
     private const val MAX_ERRORS_PER_SESSION = 10
 
     private val executor = Executors.newSingleThreadExecutor { runnable ->
@@ -30,6 +31,8 @@ internal object PocketBaseTelemetry {
     private val recentErrors = ConcurrentHashMap<String, Long>()
     private val sessionErrorCount = AtomicInteger(0)
     @Volatile
+    private var uncloudModeCache: Boolean? = null
+    @Volatile
     private var crashHandlerInstalled = false
     @Volatile
     private var lastHeartbeatMillis = 0L
@@ -37,15 +40,52 @@ internal object PocketBaseTelemetry {
     private val heartbeatRunnable = object : Runnable {
         override fun run() {
             val ctx = heartbeatAppContext ?: return
+            if (isUncloudMode(ctx)) {
+                onBackground()
+                return
+            }
             executor.execute { sendHeartbeat(ctx) }
             mainHandler.postDelayed(this, HEARTBEAT_INTERVAL_MILLIS)
         }
     }
 
+    fun isUncloudMode(context: Context): Boolean {
+        uncloudModeCache?.let { return it }
+        val appContext = context.applicationContext ?: context
+        val enabled = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_UNCLOUD_MODE, false)
+        uncloudModeCache = enabled
+        return enabled
+    }
+
+    fun setUncloudMode(context: Context, enabled: Boolean) {
+        val appContext = context.applicationContext ?: context
+        uncloudModeCache = enabled
+        val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().apply {
+            putBoolean(KEY_UNCLOUD_MODE, enabled)
+            if (enabled) remove(KEY_PENDING_CRASH)
+        }.commit()
+        if (enabled) {
+            onBackground()
+        } else {
+            onForeground(appContext)
+            executor.execute { pingDaily(appContext) }
+        }
+    }
+
+    fun toggleUncloudMode(context: Context): Boolean {
+        val next = !isUncloudMode(context)
+        setUncloudMode(context, next)
+        return next
+    }
+
     fun initialize(context: Context) {
         val appContext = context.applicationContext ?: return
         installCrashHandler(appContext)
+        if (isUncloudMode(appContext)) return
         executor.execute {
+            if (isUncloudMode(appContext)) return@execute
             flushPendingCrash(appContext)
             pingDaily(appContext)
         }
@@ -53,6 +93,10 @@ internal object PocketBaseTelemetry {
 
     fun onForeground(context: Context) {
         val appContext = context.applicationContext ?: return
+        if (isUncloudMode(appContext)) {
+            onBackground()
+            return
+        }
         heartbeatAppContext = appContext
         mainHandler.removeCallbacks(heartbeatRunnable)
         val now = System.currentTimeMillis()
@@ -69,10 +113,12 @@ internal object PocketBaseTelemetry {
 
     fun syncUserProfile(context: Context) {
         val appContext = context.applicationContext ?: return
+        if (isUncloudMode(appContext)) return
         executor.execute { sendHeartbeat(appContext, force = true) }
     }
 
     private fun sendHeartbeat(context: Context, force: Boolean = false) {
+        if (isUncloudMode(context)) return
         val now = System.currentTimeMillis()
         if (!force && now - lastHeartbeatMillis < HEARTBEAT_MIN_GAP_MILLIS) return
         lastHeartbeatMillis = now
@@ -136,6 +182,12 @@ internal object PocketBaseTelemetry {
             onResult(false)
             return
         }
+        if (isUncloudMode(appContext)) {
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                onResult(false)
+            }
+            return
+        }
         executor.execute {
             val ok = runCatching {
                 val (versionCode, versionName) = appVersion(appContext)
@@ -155,6 +207,7 @@ internal object PocketBaseTelemetry {
 
     fun reportError(context: Context, category: String, error: Throwable) {
         val appContext = context.applicationContext ?: return
+        if (isUncloudMode(appContext)) return
         val rawMessage = error.message.orEmpty().trim()
         // Skip routine user-input validation messages to keep error logs actionable.
         if (
@@ -174,7 +227,9 @@ internal object PocketBaseTelemetry {
         if (sessionErrorCount.incrementAndGet() > MAX_ERRORS_PER_SESSION) return
         recentErrors[dedupeKey] = now
 
-        val trace = sanitize(stackTraceString(error)).take(1500)
+        val traceBody = sanitize(stackTraceString(error))
+        val diagnosticPrefix = errorDiagnosticPrefix(appContext)
+        val trace = "$diagnosticPrefix\n$traceBody".take(1500)
         executor.execute {
             runCatching {
                 val (versionCode, versionName) = appVersion(appContext)
@@ -195,11 +250,13 @@ internal object PocketBaseTelemetry {
     }
 
     private fun pingDaily(context: Context) {
+        if (isUncloudMode(context)) return
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val today = LocalDate.now().toString()
-        if (prefs.getString(KEY_LAST_PING_DAY, "") == today) return
+        val (versionCode, versionName) = appVersion(context)
+        val pingTag = "$today|$versionName"
+        if (prefs.getString(KEY_LAST_PING_DAY, "") == pingTag) return
         runCatching {
-            val (versionCode, versionName) = appVersion(context)
             val payload = JSONObject().apply {
                 put("device_id", deviceId(context))
                 put("active_day", today)
@@ -210,7 +267,7 @@ internal object PocketBaseTelemetry {
             }
             val code = PocketBaseBackend.createRecord("analytics_pings", payload)
             if (code in 200..299 || code == 400) {
-                prefs.edit().putString(KEY_LAST_PING_DAY, today).apply()
+                prefs.edit().putString(KEY_LAST_PING_DAY, pingTag).apply()
             }
         }
     }
@@ -220,29 +277,41 @@ internal object PocketBaseTelemetry {
         crashHandlerInstalled = true
         val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
-            runCatching {
-                val (versionCode, versionName) = appVersion(appContext)
-                val payload = JSONObject().apply {
-                    put("device_id", deviceId(appContext))
-                    put("version_code", versionCode)
-                    put("version_name", versionName)
-                    put("os_version", osVersion())
-                    put("device_model", deviceModel())
-                    put("category", "crash")
-                    put("error_type", throwable.javaClass.simpleName)
-                    put("message", sanitize(throwable.message ?: "Uncaught exception on ${thread.name}").take(300))
-                    put("stack_trace", sanitize(stackTraceString(throwable)).take(1500))
+            if (!isUncloudMode(appContext)) {
+                runCatching {
+                    val (versionCode, versionName) = appVersion(appContext)
+                    val diagnosticPrefix = errorDiagnosticPrefix(appContext)
+                    val traceBody = sanitize(stackTraceString(throwable))
+                    val payload = JSONObject().apply {
+                        put("device_id", deviceId(appContext))
+                        put("version_code", versionCode)
+                        put("version_name", versionName)
+                        put("os_version", osVersion())
+                        put("device_model", deviceModel())
+                        put("category", "crash")
+                        put("error_type", throwable.javaClass.simpleName)
+                        put("message", sanitize(throwable.message ?: "Uncaught exception on ${thread.name}").take(300))
+                        put("stack_trace", "$diagnosticPrefix\n$traceBody".take(1500))
+                    }
+                    appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                        .edit()
+                        .putString(KEY_PENDING_CRASH, payload.toString())
+                        .commit()
                 }
-                appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                    .edit()
-                    .putString(KEY_PENDING_CRASH, payload.toString())
-                    .commit()
             }
             previousHandler?.uncaughtException(thread, throwable)
         }
     }
 
+    private fun errorDiagnosticPrefix(context: Context): String {
+        val appPrefs = context.getSharedPreferences("offline_login", Context.MODE_PRIVATE)
+        val studentId = appPrefs.getString("account", "").orEmpty().trim().ifBlank { "guest" }
+        val term = appPrefs.getString("term", "").orEmpty().trim().ifBlank { "-" }
+        return "[student_id=$studentId] [term=$term]"
+    }
+
     private fun flushPendingCrash(context: Context) {
+        if (isUncloudMode(context)) return
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val raw = prefs.getString(KEY_PENDING_CRASH, null) ?: return
         runCatching {

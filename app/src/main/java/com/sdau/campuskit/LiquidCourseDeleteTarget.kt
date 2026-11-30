@@ -131,14 +131,32 @@ internal class LiquidCourseDeleteTargetView(
                     ) {
                         // Keep the expensive, static glass on its own render layer.
                         // Hover state is read ONLY by CourseDeleteIcon, never this surface.
-                        Box(Modifier.matchParentSize()
-                            .drawBackdrop(backdrop = backdrop, shape = { zoneShape },
-                                effects = { blur(24.dp.toPx()) },
-                                highlight = null,
-                                shadow = null,
-                                onDrawSurface = {
-                                    drawRect(colors.glassSurface.copy(alpha = if (colors.isDark) .18f else .22f))
-                                }))
+                        Box(
+                            Modifier
+                                .matchParentSize()
+                                .then(
+                                    if (colors.isMaterialDesign) {
+                                        Modifier.materialSurface(
+                                            shape = zoneShape,
+                                            level = MaterialSurfaceLevel.HIGH,
+                                            border = true,
+                                            borderColor = colors.material.error.copy(alpha = 0.45f),
+                                            elevationDp = 4.dp
+                                        )
+                                    } else {
+                                        Modifier.drawBackdrop(
+                                            backdrop = backdrop,
+                                            shape = { zoneShape },
+                                            effects = { blur(24.dp.toPx()) },
+                                            highlight = null,
+                                            shadow = null,
+                                            onDrawSurface = {
+                                                drawRect(colors.glassSurface.copy(alpha = if (colors.isDark) .18f else .22f))
+                                            }
+                                        )
+                                    }
+                                )
+                        )
                         CourseDeleteIcon(hovered)
                     }
                 }

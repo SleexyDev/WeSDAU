@@ -110,76 +110,6 @@ class MainActivity : ComponentActivity() {
     private val activeThemeColors: CampusAndroidColors
         get() = campusAndroidColors(this)
 
-    private class EmptyRoomPriorityScrollView(context: Context) : ScrollView(context) {
-        private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
-        private val density = resources.displayMetrics.density
-        private val scrollThumbPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(126, 91, 108, 165)
-        }
-        private var downY = 0f
-        private var lastY = 0f
-
-        init {
-            isVerticalScrollBarEnabled = false
-            isSmoothScrollingEnabled = true
-            overScrollMode = View.OVER_SCROLL_NEVER
-            clipToPadding = false
-        }
-
-        override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    downY = event.y
-                    lastY = event.y
-                    parent?.requestDisallowInterceptTouchEvent(true)
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    val deltaY = lastY - event.y
-                    if (kotlin.math.abs(event.y - downY) > touchSlop && deltaY != 0f) {
-                        val direction = if (deltaY > 0f) 1 else -1
-                        parent?.requestDisallowInterceptTouchEvent(canScrollVertically(direction))
-                    }
-                    lastY = event.y
-                }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    parent?.requestDisallowInterceptTouchEvent(false)
-                }
-            }
-            return super.dispatchTouchEvent(event)
-        }
-
-        override fun dispatchDraw(canvas: Canvas) {
-            super.dispatchDraw(canvas)
-            val content = getChildAt(0) ?: return
-            val viewportHeight = (height - paddingTop - paddingBottom).coerceAtLeast(1)
-            val contentHeight = content.height
-            if (contentHeight <= viewportHeight) return
-
-            val thumbWidth = 2.5f * density
-            val thumbMargin = 3f * density
-            val minimumThumbHeight = 22f * density
-            val thumbHeight = kotlin.math.max(
-                minimumThumbHeight,
-                viewportHeight.toFloat() * viewportHeight / contentHeight
-            ).coerceAtMost(viewportHeight.toFloat())
-            val scrollRange = (contentHeight - viewportHeight).coerceAtLeast(1)
-            val travelRange = viewportHeight - thumbHeight
-            val thumbTop = scrollY + paddingTop +
-                travelRange * (scrollY.toFloat() / scrollRange).coerceIn(0f, 1f)
-            val thumbRight = scrollX + width - thumbMargin
-            val cornerRadius = thumbWidth / 2f
-            canvas.drawRoundRect(
-                thumbRight - thumbWidth,
-                thumbTop,
-                thumbRight,
-                thumbTop + thumbHeight,
-                cornerRadius,
-                cornerRadius,
-                scrollThumbPaint
-            )
-        }
-    }
-
     private lateinit var pageHost: FrameLayout
     private lateinit var studentIdBox: TextInputLayout
     private lateinit var passwordBox: TextInputLayout
@@ -232,6 +162,8 @@ class MainActivity : ComponentActivity() {
         usesDarkForeground = true
     )
     private var currentPageBackgroundBitmap: Bitmap? = null
+    private var cachedCustomBackgroundSignature: String? = null
+    private var cachedCustomBackgroundBitmap: Bitmap? = null
     private var liveScheduleBackgroundBitmap: Bitmap? = null
     private var liveScheduleBackgroundCrop: BackgroundCropSpec? = null
     private var liveScheduleBackgroundScrimColor: Int? = null
@@ -244,17 +176,22 @@ class MainActivity : ComponentActivity() {
     private var currentMainSection = 0
     private var mainSectionTransitionGeneration = 0
     private var detailOverlay: LiquidCourseDialogView? = null
+    private enum class ScoreViewMode { COURSE_SCORES, GRADE_EXAMS }
+
     private var scoreTermOverlay: LiquidScoreTermDropdownView? = null
+    private var scoreModeOverlay: LiquidScoreTermDropdownView? = null
     private var scoreReminderOverlay: LiquidScoreReminderDialogView? = null
     private var scoreIntervalOverlay: LiquidPickerDialogView? = null
     private var scoreIntervalCapturePending = false
     private val scoreTermSelectorExpanded = mutableStateOf(false)
+    private val scoreModeSelectorExpanded = mutableStateOf(false)
+    private var scoreViewMode = ScoreViewMode.COURSE_SCORES
     private var scoreDetailOverlay: LiquidScoreDetailDialogView? = null
     private var trainingPlanOverlay: LiquidTrainingPlanPageView? = null
     private var trainingPlanCache: RemoteTrainingPlanResult? = null
     private var trainingPlanCacheOwner = ""
     private var trainingPlanRequestGeneration = 0
-    private var gradeExamOverlay: LiquidGradeExamPageView? = null
+    private val gradeExamUiState = mutableStateOf<GradeExamUiState>(GradeExamUiState.Loading)
     private var gradeExamCache: List<RemoteGradeExam>? = null
     private var gradeExamCacheOwner = ""
     private var gradeExamRequestGeneration = 0
@@ -262,35 +199,6 @@ class MainActivity : ComponentActivity() {
     private var publicOptionOverlay: LiquidPickerDialogView? = null
     private var appearanceOverlay: LiquidAppearanceDialogView? = null
     private var refreshScheduleConfirmOverlay: LiquidConfirmDialogView? = null
-    private var dormElectricityOverlay: LiquidDormElectricityPageView? = null
-    private val dormElectricityRepository = DormElectricityRepository()
-    private val dormRechargeAnnotations by lazy {
-        val preferences = getSharedPreferences("dorm_recharge_annotations", MODE_PRIVATE)
-        DormRechargeAnnotations(
-            read = { preferences.getString("annotations", "{}").orEmpty() },
-            write = { preferences.edit().putString("annotations", it).apply() }
-        )
-    }
-    private val dormPaymentQrResolver by lazy { DormPaymentQrResolver() }
-    private val dormQueryHistory by lazy {
-        val preferences = getSharedPreferences("dorm_query_samples", MODE_PRIVATE)
-        DormQueryHistory({ preferences.getString("samples", "{}").orEmpty() },
-            { preferences.edit().putString("samples", it).apply() })
-    }
-    @Volatile private var dormHistoryRequestGeneration = 0
-    @Volatile private var dormHistoryPollGeneration = 0
-    private var dormHistoryVisible = false
-    private var dormPageResumed = false
-    private var dormHistoryPollRunning = false
-    private var dormHistoryPollRunnable: Runnable? = null
-    private var dormHistoryPollTargets = DormHistoryPollTargets()
-    private var dormHistoryPage = 0
-    private var dormElectricityState = DormElectricityUiState()
-    private var dormElectricityRequestGeneration = 0
-    private var dormRechargeVerificationRunning = false
-    private var dormRechargeVerificationGeneration = 0
-    private var dormRechargeVerificationRunnable: Runnable? = null
-    private var pendingDormPayment: DormPendingPayment? = null
     private var actionMenuOverlay: LiquidActionMenuView? = null
     private var backgroundEditorOverlay: LiquidBackgroundEditorView? = null
     private var backgroundEditorPendingSource: File? = null
@@ -318,6 +226,7 @@ class MainActivity : ComponentActivity() {
     private var announcementDialogCapturePending = false
     private var actionMenuCapturePending = false
     private var scoreTermMenuCapturePending = false
+    private var scoreModeMenuCapturePending = false
     private var scoreReminderCapturePending = false
     private var scoreDetailCapturePending = false
     private var courseDialogCapturePending = false
@@ -372,9 +281,17 @@ class MainActivity : ComponentActivity() {
     private var examsLoading = false
     private var examLoadError: String? = null
     private var emptyRoomsLoading = false
+    private var emptyRoomContinuousLoading = false
+    private var emptyRoomFullDayLoading = false
     private var emptyRoomLoadError: String? = null
     private var emptyRoomResult: RemoteEmptyRoomResult? = null
+    private val emptyRoomCache = mutableMapOf<String, RemoteEmptyRoomResult>()
+    private val emptyRoomFavorites = mutableSetOf<String>()
+    private var emptyRoomFavoritesLoaded = false
     private var emptyRoomRequestGeneration = 0
+    private var emptyRoomContinuousGeneration = 0
+    private var emptyRoomFullDayGeneration = 0
+    private var emptyRoomDefaultsInitialized = false
     private var emptyRoomCampus = "泮河校区"
     private var emptyRoomWeek = 1
     private var emptyRoomWeekday = Calendar.getInstance().let {
@@ -382,8 +299,11 @@ class MainActivity : ComponentActivity() {
         if (day == Calendar.SUNDAY) 7 else day - 1
     }
     private var emptyRoomSectionCode = "0102"
-    private var emptyRoomQueryExpanded = true
-    private val collapsedEmptyRoomGroups = mutableSetOf<String>()
+    private var emptyRoomOnlyContinuous = false
+    private var emptyRoomOnlyFavorites = false
+    private var emptyRoomSearchQuery = ""
+    private var emptyRoomSelectedRoom: Pair<String, String>? = null
+    private val emptyRoomUiState = mutableStateOf(EmptyRoomUiState())
     private var pushEnabled = false
     private var scheduleMode = ScheduleTimePolicy.currentMode()
     private var currentWeek = 1
@@ -405,7 +325,7 @@ class MainActivity : ComponentActivity() {
     private val reminderBackgroundGuide = ReminderBackgroundAccessGuide(
         activity = this,
         host = { pageHost },
-        capture = ::captureUpdateBackdrop,
+        capture = { onCaptured -> captureUpdateBackdrop(onCaptured = onCaptured) },
         preparePrompt = ::prepareReminderBackgroundPrompt,
         clearToast = ::clearLiquidToastImmediately,
         notify = { message ->
@@ -452,7 +372,6 @@ class MainActivity : ComponentActivity() {
         val action: LiquidToastAction? = null
     )
     private data class ExamCache(val term: String, val records: List<RemoteExam>)
-    private data class EmptyRoomGroup(val title: String, val accent: Int, val rooms: List<String>)
     private data class SchedulePalettePreview(
         val bitmap: Bitmap,
         val crop: BackgroundCropSpec,
@@ -526,6 +445,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun checkForOnlineUpdate() {
+        if (PocketBaseTelemetry.isUncloudMode(this)) return
         updateExecutor.execute {
             try {
                 val update = readRemoteUpdate() ?: return@execute
@@ -563,6 +483,7 @@ class MainActivity : ComponentActivity() {
                     update.announcementInfo.trim()
                 } else null
                 runOnUiThread {
+                    if (PocketBaseTelemetry.isUncloudMode(this@MainActivity)) return@runOnUiThread
                     pendingAnnouncementInfo = announcement
                     pendingAnnouncementUrls = if (announcement != null) update.announcementUrls else emptyList()
                     pendingAnnouncementImageUrls = announcementImageUrls
@@ -580,6 +501,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun readRemoteUpdate(): RemoteUpdate? {
+        if (PocketBaseTelemetry.isUncloudMode(this)) return null
         val releases = PocketBaseBackend.fetchRecords(
             collection = "app_releases",
             filter = "is_active=true",
@@ -644,7 +566,23 @@ class MainActivity : ComponentActivity() {
         )
     }
 
+    private fun toggleCloudModeFromSettingsLongPress() {
+        if (CampusThemeController.isMaterialDesign) return
+        val unclouded = PocketBaseTelemetry.toggleUncloudMode(this)
+        if (unclouded) {
+            pendingAnnouncementInfo = null
+            pendingAnnouncementUrls = emptyList()
+            pendingAnnouncementImageUrls = emptyList()
+            pendingAnnouncementImages = emptyList()
+            showLiquidToast("Uncloud success", LiquidToastVisual.SUCCESS, 2_400L)
+        } else {
+            checkForOnlineUpdate()
+            showLiquidToast("Oncloud success", LiquidToastVisual.SUCCESS, 2_400L)
+        }
+    }
+
     private fun showPendingAnnouncement() {
+        if (PocketBaseTelemetry.isUncloudMode(this)) return
         val hasContent = !pendingAnnouncementInfo.isNullOrBlank() ||
             pendingAnnouncementUrls.isNotEmpty() ||
             pendingAnnouncementImageUrls.isNotEmpty()
@@ -869,6 +807,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun showUpdateDialog(update: RemoteUpdate) {
+        if (PocketBaseTelemetry.isUncloudMode(this)) return
         if (updateOverlay != null || updateDialogCapturePending) return
         pendingApkUrl = update.url
         forceUpdateActive = update.forceUpdate
@@ -904,7 +843,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun captureUpdateBackdrop(onCaptured: (Bitmap?) -> Unit) {
+    private fun captureUpdateBackdrop(forceCapture: Boolean = false, onCaptured: (Bitmap?) -> Unit) {
+        if (CampusThemeController.isMaterialDesign && !forceCapture) {
+            onCaptured(null)
+            return
+        }
         val width = pageHost.width
         val height = pageHost.height
         if (width <= 0 || height <= 0 || !pageHost.isAttachedToWindow) {
@@ -1093,9 +1036,20 @@ class MainActivity : ComponentActivity() {
         // Opening the login/term picker isn't disabling reminders or clearing the account.
         scheduleSystemCourseReminder()
         emptyRoomRequestGeneration++
+        emptyRoomContinuousGeneration++
+        emptyRoomFullDayGeneration++
         emptyRoomsLoading = false
+        emptyRoomContinuousLoading = false
+        emptyRoomFullDayLoading = false
         emptyRoomLoadError = null
         emptyRoomResult = null
+        emptyRoomCache.clear()
+        emptyRoomDefaultsInitialized = false
+        emptyRoomSelectedRoom = null
+        emptyRoomOnlyContinuous = false
+        emptyRoomOnlyFavorites = false
+        emptyRoomSearchQuery = ""
+        syncEmptyRoomUiState()
         bottomNavigation = null
         radialSwitcher = null
         detailOverlay?.releaseSnapshot()
@@ -1105,6 +1059,15 @@ class MainActivity : ComponentActivity() {
         scoreTermOverlay = null
         scoreTermSelectorExpanded.value = false
         scoreTermMenuCapturePending = false
+        scoreModeOverlay?.releaseSnapshot()
+        scoreModeOverlay = null
+        scoreModeSelectorExpanded.value = false
+        scoreModeMenuCapturePending = false
+        scoreViewMode = ScoreViewMode.COURSE_SCORES
+        gradeExamRequestGeneration++
+        gradeExamCache = null
+        gradeExamCacheOwner = ""
+        gradeExamUiState.value = GradeExamUiState.Loading
         scoreReminderOverlay?.releaseSnapshot()
         scoreReminderOverlay = null
         scoreReminderCapturePending = false
@@ -1145,11 +1108,11 @@ class MainActivity : ComponentActivity() {
         } else {
             initialPersonalWeek(selectedTerm())
         }
-        if (emptyRoomResult == null) syncEmptyRoomDefaultsToNow()
+        if (!emptyRoomDefaultsInitialized) syncEmptyRoomDefaultsToNow()
         currentMainSection = 0
         val themeColors = campusAndroidColors(this)
         setSystemBars(Color.TRANSPARENT)
-        window.navigationBarColor = themeColors.gradient.last()
+        window.navigationBarColor = themeColors.navigationBar
         WindowCompat.setDecorFitsSystemWindows(window, false)
         val schedulePage = buildSchedulePage()
         applyScheduleStatusBarAppearance()
@@ -1331,11 +1294,12 @@ class MainActivity : ComponentActivity() {
         }
         scroll.addView(viewport, FrameLayout.LayoutParams(-1, -2))
 
-        // 登录主卡片与成绩详情弹窗采用统一的外层圆角。
-        val card = surfaceCard(dp(24f).toFloat()).apply {
+        // 登录主卡片与成绩详情弹窗采用统一的外层圆角；Material Design 模式采用 28dp 标准容器圆角。
+        val isMaterial = CampusThemeController.isMaterialDesign
+        val card = surfaceCard(dp(if (isMaterial) 28f else 24f).toFloat()).apply {
             setCardBackgroundColor(campusAndroidColors(this@MainActivity).surface)
             setStrokeColor(campusAndroidColors(this@MainActivity).cardOutline)
-            cardElevation = if (activeThemeColors.isDark) 0f else dp(2).toFloat()
+            cardElevation = if (activeThemeColors.isDark) 0f else dp(if (isMaterial) 3 else 2).toFloat()
         }
         lateinit var modeToggle: LoginModeToggle
         val body = LoginSwipeLayout(
@@ -1364,8 +1328,8 @@ class MainActivity : ComponentActivity() {
                 body.finishModeToggleDrag(position, velocityX)
             }
         ) { nextMode, _ -> body.animateToMode(nextMode) }
-        body.addView(modeToggle, LinearLayout.LayoutParams(-1, dp(60)).apply {
-            bottomMargin = dp(20)
+        body.addView(modeToggle, LinearLayout.LayoutParams(-1, dp(68)).apply {
+            bottomMargin = dp(16)
         })
         body.attachInitialForm(buildLoginModeForm(loginMode))
         card.addView(body)
@@ -1379,11 +1343,15 @@ class MainActivity : ComponentActivity() {
         val root = FrameLayout(this)
         root.addView(scroll, matchParentParams())
         val settingsButton = MaterialCardView(this).apply {
-            radius = dp(26).toFloat()
-            cardElevation = if (activeThemeColors.isDark) 0f else dp(3).toFloat()
-            setCardBackgroundColor(activeThemeColors.surface)
-            setStrokeColor(activeThemeColors.cardOutline)
-            strokeWidth = dp(1)
+            radius = dp(if (isMaterial) 16 else 26).toFloat()
+            cardElevation = if (activeThemeColors.isDark) 0f else dp(if (isMaterial) 4 else 3).toFloat()
+            setCardBackgroundColor(
+                if (isMaterial) activeThemeColors.primaryContainer else activeThemeColors.surface
+            )
+            setStrokeColor(
+                if (isMaterial) Color.TRANSPARENT else activeThemeColors.cardOutline
+            )
+            strokeWidth = if (isMaterial) 0 else dp(1)
             isClickable = true
             isFocusable = true
             contentDescription = "学期开始时间设置"
@@ -1392,9 +1360,12 @@ class MainActivity : ComponentActivity() {
         settingsButton.addView(
             ImageView(this).apply {
                 setImageResource(R.drawable.ic_radial_settings)
-                // Same gear as the schedule page, but neutral: white on dark, black on light.
                 imageTintList = ColorStateList.valueOf(
-                    if (activeThemeColors.isDark) Color.WHITE else Color.BLACK
+                    when {
+                        isMaterial -> activeThemeColors.onPrimaryContainer
+                        activeThemeColors.isDark -> Color.WHITE
+                        else -> Color.BLACK
+                    }
                 )
             },
             FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER)
@@ -2233,7 +2204,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun buildSchedulePage(): View {
-        val page = FrameLayout(this).apply { background = SilkyGradientDrawable() }
+        val page = FrameLayout(this).apply {
+            clipChildren = false
+            clipToPadding = false
+            background = SilkyGradientDrawable()
+        }
         schedulePageRoot = page
         liveScheduleBackgroundBitmap = null
         liveScheduleBackgroundCrop = null
@@ -2242,6 +2217,12 @@ class MainActivity : ComponentActivity() {
         schedulePageBackgroundImage = null
         schedulePageBackgroundScrim = null
         val customBackground = loadCustomBackgroundBitmap()
+        val backgroundSignature = if (customBackground != null) {
+            CampusThemeController.wallpaperFileSignature(customBackgroundFile())
+        } else {
+            null
+        }
+        CampusThemeController.syncWallpaperPaletteIfNeeded(this, customBackground, backgroundSignature)
         val backgroundScrim = customBackgroundScrimColor()
         currentPageBackgroundBitmap = customBackground
         scheduleTextPalette = resolveScheduleTextPalette(customBackground, backgroundScrim)
@@ -2261,9 +2242,10 @@ class MainActivity : ComponentActivity() {
             page.addView(backgroundImage, FrameLayout.LayoutParams(-1, -1))
             page.addView(scrimView, FrameLayout.LayoutParams(-1, -1))
         }
-        val navigationVisibleHeight = dp(54)
-        val navigationHostHeight = dp(116)
-        val navigationBottomMargin = dp(16)
+        val isMaterial = CampusThemeController.isMaterialDesign
+        val navigationVisibleHeight = dp(if (isMaterial) 76 else 64)
+        val navigationHostHeight = dp(if (isMaterial) 76 else 124)
+        val navigationBottomMargin = if (isMaterial) 0 else dp(16)
         val initialSection = when (currentMainSection) {
             1 -> buildExamSection()
             2 -> buildGradesSection()
@@ -2275,53 +2257,58 @@ class MainActivity : ComponentActivity() {
             addView(initialSection, FrameLayout.LayoutParams(-1, -1))
         }
         mainSectionHost = sectionHost
-        val sectionBottomMargin = navigationVisibleHeight + navigationBottomMargin + dp(4)
+        val sectionBottomMargin = navigationVisibleHeight + navigationBottomMargin + if (isMaterial) 0 else dp(4)
         val sectionLayoutParams = FrameLayout.LayoutParams(-1, -1).apply {
             bottomMargin = sectionBottomMargin
         }
         page.addView(sectionHost, sectionLayoutParams)
         val navigation = createCampusLiquidBottomTabsView(
-            this,
-            currentMainSection,
-            customBackground,
-            backgroundScrim
+            context = this,
+            initialIndex = currentMainSection,
+            pageBackgroundBitmap = customBackground,
+            pageBackgroundScrim = backgroundScrim,
+            hasTrailingAction = !viewingPublicSchedule
         ) { index, _ -> showMainSection(index) }
         bottomNavigation = navigation
         val navigationLayoutParams = FrameLayout.LayoutParams(
-            dp(288), navigationHostHeight, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            -1,
+            navigationHostHeight,
+            Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
         ).apply {
             bottomMargin = 0
         }
-        page.addView(navigation, navigationLayoutParams)
         val radial = createCampusRadialSwitcherView(
             context = this,
             pageBackgroundBitmap = customBackground,
             pageBackgroundScrim = backgroundScrim,
-            onInteractionChanged = ::setRadialChromeHidden
+            onInteractionChanged = ::setRadialChromeHidden,
+            onAnchorLongPress10s = ::toggleCloudModeFromSettingsLongPress
         ) { action ->
             when (action) {
                 CampusRadialQuickAction.TRAINING_PLAN -> showTrainingPlanPage()
-                CampusRadialQuickAction.GRADE_EXAM -> showGradeExamPage()
-                CampusRadialQuickAction.DORM_ELECTRICITY -> showDormElectricityPage()
                 CampusRadialQuickAction.LIBRARY_RESERVATION -> openLibraryReservation()
                 CampusRadialQuickAction.SMART_LOCK -> openSmartLockSystem()
             }
         }
         radialSwitcher = radial
-        radial.visibility = if (viewingPublicSchedule) View.GONE else View.VISIBLE
+        updateRadialSwitcherVisibility()
+        val baseRadialBottomMargin = if (isMaterial) dp(90) else 0
         val radialLayoutParams = FrameLayout.LayoutParams(
-            dp(220), dp(220), Gravity.BOTTOM or Gravity.END
+            dp(if (isMaterial) 220 else 224),
+            dp(if (isMaterial) 390 else 236),
+            Gravity.BOTTOM or Gravity.END
         ).apply {
-            rightMargin = 0
-            bottomMargin = 0
+            rightMargin = if (isMaterial) dp(16) else 0
+            bottomMargin = baseRadialBottomMargin
         }
+        page.addView(navigation, navigationLayoutParams)
         page.addView(radial, radialLayoutParams)
         ViewCompat.setOnApplyWindowInsetsListener(page) { _, insets ->
             val systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
             sectionHost.setPadding(0, systemBars.top, 0, 0)
             sectionLayoutParams.bottomMargin = sectionBottomMargin + systemBars.bottom
             navigationLayoutParams.bottomMargin = systemBars.bottom
-            radialLayoutParams.bottomMargin = systemBars.bottom
+            radialLayoutParams.bottomMargin = baseRadialBottomMargin + systemBars.bottom
             sectionHost.layoutParams = sectionLayoutParams
             navigation.layoutParams = navigationLayoutParams
             radial.layoutParams = radialLayoutParams
@@ -2351,17 +2338,22 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun updateBottomChromeVisibility(animate: Boolean = true) {
-        val hidden = radialChromeHidden || courseDragChromeOwner != null
+        val hideForDrag = courseDragChromeOwner != null
+        val compactForRadial = !hideForDrag && radialChromeHidden && !CampusThemeController.isMaterialDesign
+        bottomNavigation?.setCompactMode(compactForRadial)
+        val hideNavigation = hideForDrag || (radialChromeHidden && CampusThemeController.isMaterialDesign)
+        val hideVersion = hideForDrag || radialChromeHidden
         val generation = ++radialChromeAnimationGeneration
-        val targets = listOfNotNull(bottomNavigation, scheduleVersion)
-        targets.forEach { target ->
+
+        fun applyVisibility(target: View?, hidden: Boolean) {
+            target ?: return
             target.animate().cancel()
             if (!animate) {
                 target.animate().withEndAction(null)
                 target.alpha = if (hidden) 0f else 1f
                 target.translationY = 0f
                 target.visibility = if (hidden) View.INVISIBLE else View.VISIBLE
-                return@forEach
+                return
             }
             if (hidden) {
                 target.animate()
@@ -2369,9 +2361,13 @@ class MainActivity : ComponentActivity() {
                     .translationY(dp(10).toFloat())
                     .setDuration(135L)
                     .withEndAction {
-                        if ((radialChromeHidden || courseDragChromeOwner != null) &&
-                            generation == radialChromeAnimationGeneration
-                        ) {
+                        val stillHidden = if (target === bottomNavigation) {
+                            courseDragChromeOwner != null ||
+                                (radialChromeHidden && CampusThemeController.isMaterialDesign)
+                        } else {
+                            courseDragChromeOwner != null || radialChromeHidden
+                        }
+                        if (stillHidden && generation == radialChromeAnimationGeneration) {
                             target.visibility = View.INVISIBLE
                         }
                     }
@@ -2389,44 +2385,82 @@ class MainActivity : ComponentActivity() {
                     .start()
             }
         }
+
+        applyVisibility(bottomNavigation, hideNavigation)
+        applyVisibility(scheduleVersion, hideVersion)
     }
 
     private fun buildScheduleSection(): View {
-        val section = FrameLayout(this).apply { setBackgroundColor(Color.TRANSPARENT) }
-        val content = verticalLayout().apply { setBackgroundColor(Color.TRANSPARENT) }
+        val section = FrameLayout(this).apply {
+            clipChildren = false
+            clipToPadding = false
+            setBackgroundColor(Color.TRANSPARENT)
+        }
+        val content = verticalLayout().apply {
+            clipChildren = false
+            clipToPadding = false
+            setBackgroundColor(Color.TRANSPARENT)
+        }
         content.addView(buildScheduleHeader(), matchWrapParams())
         scheduleGrid = ScheduleGridView(this, activeScheduleCourses())
         scheduleGrid?.setScheduleMode(scheduleMode)
         scheduleGrid?.setWeekIndex(currentWeek)
         content.addView(scheduleGrid, LinearLayout.LayoutParams(-1, 0, 1f))
         section.addView(content, FrameLayout.LayoutParams(-1, -1))
-        val versionLabel = ScheduleVersionComposeView(
-            context = this,
-            version = appDisplayVersion,
-            initialPalette = scheduleTextPalette
-        )
-        scheduleVersion = versionLabel
-        section.addView(versionLabel, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply {
-            rightMargin = dp(10)
-            bottomMargin = dp(6)
-        })
+        if (!CampusThemeController.isMaterialDesign) {
+            val versionLabel = ScheduleVersionComposeView(
+                context = this,
+                version = appDisplayVersion,
+                initialPalette = scheduleTextPalette
+            )
+            scheduleVersion = versionLabel
+            section.addView(versionLabel, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply {
+                rightMargin = dp(10)
+                bottomMargin = dp(6)
+            })
+        } else {
+            scheduleVersion = null
+        }
         return section
+    }
+
+    private fun updateRadialSwitcherVisibility() {
+        val hideForPublic = viewingPublicSchedule
+        val hideForNonScheduleM3 = CampusThemeController.isMaterialDesign && currentMainSection != 0
+        radialSwitcher?.visibility = if (hideForPublic || hideForNonScheduleM3) View.GONE else View.VISIBLE
     }
 
     private fun showMainSection(index: Int) {
         cancelCourseDragDeletion()
+        radialSwitcher?.collapseIfExpanded()
         bottomNavigation?.setSelectedIndex(index)
         if (index == currentMainSection) {
             if (index == 0) jumpToCurrentWeek()
             if (index == 1) refreshExams()
-            if (index == 2) refreshScores()
+            if (index == 2) {
+                if (scoreViewMode == ScoreViewMode.GRADE_EXAMS) {
+                    loadEmbeddedGradeExams(forceRefresh = true)
+                } else {
+                    refreshScores()
+                }
+            }
+            if (index == 3 && !viewingPublicSchedule) {
+                refreshEmptyRooms(forceRefresh = true)
+            }
             return
         }
         val host = mainSectionHost ?: return
         val previousIndex = currentMainSection
         currentMainSection = index
-        if (index == 3 && emptyRoomResult == null && !emptyRoomsLoading) {
-            syncEmptyRoomDefaultsToNow()
+        updateRadialSwitcherVisibility()
+        if (index == 3 && !viewingPublicSchedule) {
+            if (!emptyRoomDefaultsInitialized) {
+                syncEmptyRoomDefaultsToNow()
+            }
+            val key = emptyRoomCacheKey(emptyRoomCampus, emptyRoomWeek, emptyRoomWeekday, emptyRoomSectionCode)
+            if (emptyRoomCache[key] == null && !emptyRoomsLoading) {
+                refreshEmptyRooms(forceRefresh = false)
+            }
         }
         val next = when (index) {
             1 -> buildExamSection()
@@ -2434,11 +2468,11 @@ class MainActivity : ComponentActivity() {
             3 -> buildEmptyRoomSection()
             else -> buildScheduleSection()
         }
-        // Exam and score pages contain their own full-page backdrop source for
+        // Exam, score and empty-room pages contain their own full-page backdrop source for
         // LiquidGlass sampling. Sliding that source over the fixed custom
         // wallpaper makes the image appear to jump during section changes.
         val customBackdropTransition = currentPageBackgroundBitmap != null &&
-            (index == 1 || index == 2 || previousIndex == 1 || previousIndex == 2)
+            (index in 1..3 || previousIndex in 1..3)
         val distance = if (index == 2 || customBackdropTransition) {
             0f
         } else {
@@ -2623,10 +2657,16 @@ class MainActivity : ComponentActivity() {
         val stateView = when {
             examsLoading || (!hasLoaded && error.isNullOrBlank()) -> verticalLayout().apply {
                 gravity = Gravity.CENTER
-                addView(ProgressBar(this@MainActivity).apply {
-                    indeterminateTintList = ColorStateList.valueOf(activeThemeColors.accent)
-                    contentDescription = "正在加载考试安排"
-                }, LinearLayout.LayoutParams(dp(34), dp(34)))
+                if (CampusThemeController.isMaterialDesign) {
+                    addView(createMaterialLoadingSpinnerView(this@MainActivity, 36).apply {
+                        contentDescription = "正在加载考试安排"
+                    }, LinearLayout.LayoutParams(dp(40), dp(40)))
+                } else {
+                    addView(ProgressBar(this@MainActivity).apply {
+                        indeterminateTintList = ColorStateList.valueOf(activeThemeColors.accent)
+                        contentDescription = "正在加载考试安排"
+                    }, LinearLayout.LayoutParams(dp(34), dp(34)))
+                }
             }
             !error.isNullOrBlank() -> verticalLayout().apply {
                 gravity = Gravity.CENTER
@@ -2690,6 +2730,25 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun buildGradesSection(refresh: Boolean = true): View {
+        if (scoreViewMode == ScoreViewMode.GRADE_EXAMS) {
+            val view = createGradeExamEmbeddedPageView(
+                context = this,
+                state = gradeExamUiState,
+                pageBackgroundBitmap = currentPageBackgroundBitmap,
+                pageBackgroundScrim = customBackgroundScrimColor(),
+                textPalette = scheduleTextPalette,
+                modeSelectorExpanded = scoreModeSelectorExpanded,
+                showRefresh = !viewingPublicSchedule,
+                onModeClick = ::requestScoreModePicker,
+                onRefresh = { loadEmbeddedGradeExams(forceRefresh = true) }
+            )
+            if (viewingPublicSchedule) {
+                gradeExamUiState.value = GradeExamUiState.Error("此功能暂不可用，请切换回个人账号重新查询")
+            } else if (refresh) {
+                view.post { loadEmbeddedGradeExams(forceRefresh = false) }
+            }
+            return view
+        }
         if (viewingPublicSchedule) {
             return buildGradeStateSection(
                 activeScheduleTerm(), hasLoadedResult = true, error = null,
@@ -2784,6 +2843,71 @@ class MainActivity : ComponentActivity() {
         replaceMainSection(host, buildGradesSection(refresh = false), 2, 0f, 170L)
     }
 
+    private fun ensureEmptyRoomFavoritesLoaded() {
+        if (emptyRoomFavoritesLoaded) return
+        emptyRoomFavoritesLoaded = true
+        val saved = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+            .getStringSet(KEY_EMPTY_ROOM_FAVORITES, emptySet())
+            .orEmpty()
+        emptyRoomFavorites.clear()
+        saved.mapTo(emptyRoomFavorites, ::emptyRoomMatchKey)
+    }
+
+    private fun emptyRoomCacheKey(
+        campus: String,
+        week: Int,
+        weekday: Int,
+        sectionCode: String
+    ): String = "$campus|$week|$weekday|$sectionCode"
+
+    private fun syncEmptyRoomUiState() {
+        ensureEmptyRoomFavoritesLoaded()
+        val now = Calendar.getInstance()
+        val termWeek = weekForTerm(selectedTerm()).let { if (it <= 0) 1 else it }
+        val todayWeekday = now.get(Calendar.DAY_OF_WEEK).let { day ->
+            if (day == Calendar.SUNDAY) 7 else day - 1
+        }
+        val currentResult = emptyRoomCache[
+            emptyRoomCacheKey(emptyRoomCampus, emptyRoomWeek, emptyRoomWeekday, emptyRoomSectionCode)
+        ] ?: emptyRoomResult?.takeIf {
+            it.campus == emptyRoomCampus && it.week == emptyRoomWeek &&
+                it.weekday == emptyRoomWeekday && it.sectionCode == emptyRoomSectionCode
+        }
+        val daySectionKeys = linkedMapOf<String, Set<String>>()
+        emptyRoomSectionSlots().forEach { slot ->
+            val cached = emptyRoomCache[
+                emptyRoomCacheKey(emptyRoomCampus, emptyRoomWeek, emptyRoomWeekday, slot.code)
+            ]
+            if (cached != null) {
+                daySectionKeys[slot.code] = cached.rooms.asSequence()
+                    .map { it.trim().removePrefix("@").trim() }
+                    .filter { it.isNotBlank() && shouldDisplayEmptyRoom(cached.campus, it) }
+                    .map(::emptyRoomMatchKey)
+                    .toSet()
+            }
+        }
+        emptyRoomUiState.value = EmptyRoomUiState(
+            campus = emptyRoomCampus,
+            week = emptyRoomWeek,
+            weekday = emptyRoomWeekday,
+            sectionCode = emptyRoomSectionCode,
+            todayWeek = termWeek,
+            todayWeekday = todayWeekday,
+            loading = emptyRoomsLoading,
+            continuousLoading = emptyRoomContinuousLoading,
+            fullDayLoading = emptyRoomFullDayLoading,
+            loadError = emptyRoomLoadError,
+            groups = currentResult?.let(::groupEmptyRooms).orEmpty(),
+            preferredGroupTitle = defaultEmptyRoomPreferredGroup(emptyRoomCampus),
+            daySectionRoomKeys = daySectionKeys,
+            favorites = emptyRoomFavorites.toSet(),
+            onlyContinuous = emptyRoomOnlyContinuous,
+            onlyFavorites = emptyRoomOnlyFavorites,
+            searchQuery = emptyRoomSearchQuery,
+            selectedRoom = emptyRoomSelectedRoom
+        )
+    }
+
     private fun buildEmptyRoomSection(): View {
         if (viewingPublicSchedule) {
             // 全校课表模式下依赖个人账号的课表数据，与成绩/考试一致地展示不可用状态。
@@ -2805,341 +2929,148 @@ class MainActivity : ComponentActivity() {
             scroll.addView(body, FrameLayout.LayoutParams(-1, -1))
             return scroll
         }
-        val visibleResult = emptyRoomResult?.takeIf {
-            it.campus == emptyRoomCampus && it.week == emptyRoomWeek &&
-                it.weekday == emptyRoomWeekday && it.sectionCode == emptyRoomSectionCode
-        }
-        val visibleGroups = visibleResult?.let(::groupEmptyRooms).orEmpty()
-        val shouldShowResultSection = emptyRoomsLoading ||
-            !emptyRoomLoadError.isNullOrBlank() || visibleResult != null
-        val scroll = ScrollView(this).apply {
-            clipToPadding = false
-            overScrollMode = View.OVER_SCROLL_NEVER
-            setBackgroundColor(Color.TRANSPARENT)
-        }
-        val body = verticalLayout().apply { setPadding(dp(20), dp(18), dp(20), dp(28)) }
-        body.addView(text("空教室查询", 28f, scheduleTextPalette.primary, Typeface.BOLD).apply {
-            applyScheduleTextHalo()
-        }, spacedParams(dp(18)))
-        body.addView(buildEmptyRoomQueryPanel(), spacedParams(dp(26)))
-
-        if (shouldShowResultSection) {
-            val resultHeader = horizontalLayout().apply {
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(16), 0, dp(16), 0)
-            }
-            resultHeader.addView(text(
-                "查询结果",
-                20f,
-                scheduleTextPalette.primary,
-                Typeface.BOLD
-            ).apply {
-                applyScheduleTextHalo()
-            }, LinearLayout.LayoutParams(0, -2, 1f))
-            body.addView(resultHeader, spacedParams(dp(7)))
-            body.addView(text(
-                "${emptyRoomCampus} · 第${emptyRoomWeek}周 · ${emptyRoomWeekdayLabel(emptyRoomWeekday)} · ${emptyRoomSectionLabel(emptyRoomSectionCode)}",
-                12f,
-                scheduleTextPalette.secondary,
-                secondaryTextTypeface()
-            ).apply {
-                setPadding(dp(16), 0, dp(16), 0)
-                applyScheduleTextHalo()
-            }, spacedParams(dp(15)))
-
-            val state = when {
-                emptyRoomsLoading -> emptyRoomResultSurface().apply {
-                    minimumHeight = dp(260)
-                    val loading = verticalLayout().apply {
-                        gravity = Gravity.CENTER
-                        addView(ProgressBar(this@MainActivity).apply {
-                            isIndeterminate = true
-                            indeterminateTintList = ColorStateList.valueOf(activeThemeColors.accent)
-                            contentDescription = "正在查询空教室"
-                        }, LinearLayout.LayoutParams(dp(36), dp(36)))
-                        addView(text(
-                            "正在整理空闲教室",
-                            13f,
-                            scheduleTextPalette.secondary,
-                            secondaryTextTypeface()
-                        ).apply {
-                            gravity = Gravity.CENTER
-                            applyScheduleTextHalo()
-                        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14) })
-                    }
-                    addView(loading, FrameLayout.LayoutParams(-1, dp(260)))
-                }
-                !emptyRoomLoadError.isNullOrBlank() -> emptyRoomResultSurface().apply {
-                    minimumHeight = dp(260)
-                    val errorView = verticalLayout().apply {
-                        gravity = Gravity.CENTER
-                        setPadding(dp(22), dp(32), dp(22), dp(32))
-                        addView(text("!", 21f, activeThemeColors.error, Typeface.BOLD).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(dp(50), dp(44)).apply {
-                            bottomMargin = dp(8)
-                        })
-                        addView(text(
-                            emptyRoomLoadError.orEmpty(),
-                            14f,
-                            scheduleTextPalette.secondary,
-                            secondaryTextTypeface()
-                        ).apply {
-                            gravity = Gravity.CENTER
-                            setLineSpacing(dp(4).toFloat(), 1f)
-                            applyScheduleTextHalo()
-                        }, matchWrapParams())
-                    }
-                    addView(errorView, FrameLayout.LayoutParams(-1, dp(260)))
-                    isClickable = true
-                    contentDescription = "空教室查询失败，点击重试"
-                    setOnClickListener { refreshEmptyRooms() }
-                }
-                visibleGroups.isEmpty() -> emptyRoomResultSurface().apply {
-                    addView(buildAcademicEmptyState(
-                        EmptyAcademicState.ROOMS,
-                        "暂无空闲教室",
-                        "当前校区与时段暂未找到可用教室\n可以更换星期或节次后再查询"
-                    ), FrameLayout.LayoutParams(-1, dp(310)))
-                }
-                else -> buildEmptyRoomResults(requireNotNull(visibleResult), visibleGroups)
-            }
-            body.addView(state, matchWrapParams())
-        }
-        scroll.addView(body, FrameLayout.LayoutParams(-1, -2))
-        return scroll
-    }
-
-    private fun buildEmptyRoomQueryPanel(): View = MaterialCardView(this).apply {
-        radius = dp(25f).toFloat()
-        cardElevation = 0f
-        strokeWidth = 0
-        setCardBackgroundColor(Color.TRANSPARENT)
-        val panel = verticalLayout().apply {
-            setPadding(dp(16), dp(13), dp(16), dp(16))
-            background = ColorDrawable(Color.TRANSPARENT)
-        }
-        val titleRow = horizontalLayout().apply { gravity = Gravity.CENTER_VERTICAL }
-        titleRow.addView(text(
-            "查询条件",
-            20f,
-            scheduleTextPalette.primary,
-            Typeface.BOLD
-        ).apply {
-            applyScheduleTextHalo()
-        }, LinearLayout.LayoutParams(0, -2, 1f))
-        val queryButton = ImageButton(this@MainActivity).apply {
-            setImageResource(R.drawable.ic_search_room)
-            imageTintList = ColorStateList.valueOf(activeThemeColors.accent)
-            scaleType = ImageView.ScaleType.CENTER
-            setPadding(dp(5), dp(5), dp(5), dp(5))
-            contentDescription = if (emptyRoomsLoading) "正在查询空教室" else "查询空教室"
-            isEnabled = !emptyRoomsLoading
-            alpha = if (emptyRoomsLoading) .58f else 1f
-            background = ColorDrawable(Color.TRANSPARENT)
-            visibility = if (emptyRoomQueryExpanded) View.VISIBLE else View.GONE
-            setOnClickListener { refreshEmptyRooms() }
-        }
-        titleRow.addView(queryButton, LinearLayout.LayoutParams(dp(34), dp(34)))
-        val toggle = emptyRoomCollapseButton(emptyRoomQueryExpanded, "查询条件")
-        titleRow.addView(toggle, LinearLayout.LayoutParams(dp(34), dp(34)).apply { leftMargin = dp(2) })
-        titleRow.isClickable = true
-        titleRow.isFocusable = true
-        titleRow.contentDescription = if (emptyRoomQueryExpanded) "折叠查询条件" else "展开查询条件"
-        panel.addView(titleRow, matchWrapParams())
-
-        val queryControls = verticalLayout()
-
-        val firstFilters = horizontalLayout()
-        firstFilters.addView(emptyRoomFilterCard("校区", emptyRoomCampus) {
-            showEmptyRoomFilterPicker(
-                "选择校区",
-                listOf("岱宗校区", "泮河校区", "西北片区").map { it to it },
-                emptyRoomCampus
-            ) {
-                emptyRoomCampus = it
-                onEmptyRoomFilterChanged()
-            }
-        }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
-        firstFilters.addView(emptyRoomFilterCard("周次", "第${emptyRoomWeek}周") {
-            showEmptyRoomFilterPicker(
-                "选择周次",
-                (1..20).map { "第${it}周" to it.toString() },
-                emptyRoomWeek.toString()
-            ) {
-                emptyRoomWeek = it.toIntOrNull()?.coerceIn(1, 20) ?: emptyRoomWeek
-                onEmptyRoomFilterChanged()
-            }
-        }, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(6) })
-        queryControls.addView(firstFilters, spacedParams(dp(10)))
-
-        val secondFilters = horizontalLayout()
-        secondFilters.addView(emptyRoomFilterCard("星期", emptyRoomWeekdayLabel(emptyRoomWeekday)) {
-            showEmptyRoomFilterPicker(
-                "选择星期",
-                (1..7).map { emptyRoomWeekdayLabel(it) to it.toString() },
-                emptyRoomWeekday.toString()
-            ) {
-                emptyRoomWeekday = it.toIntOrNull()?.coerceIn(1, 7) ?: emptyRoomWeekday
-                onEmptyRoomFilterChanged()
-            }
-        }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
-        secondFilters.addView(emptyRoomFilterCard("节次", emptyRoomSectionLabel(emptyRoomSectionCode)) {
-            val options = listOf(
-                "第一大节" to "0102", "第二大节" to "0304", "中午" to "中午",
-                "第三大节" to "0506", "第四大节" to "0708", "第五大节" to "0910",
-                "晚间" to "晚间"
-            )
-            showEmptyRoomFilterPicker("选择节次", options, emptyRoomSectionCode) {
-                emptyRoomSectionCode = it
-                onEmptyRoomFilterChanged()
-            }
-        }, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(6) })
-        queryControls.addView(secondFilters, matchWrapParams())
-        panel.addView(queryControls, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(13) })
-        if (!emptyRoomQueryExpanded) queryControls.visibility = View.GONE
-        val toggleQuery: () -> Unit = toggle@ {
-            if (!toggle.isClickable) return@toggle
-            val expanding = !emptyRoomQueryExpanded
-            emptyRoomQueryExpanded = expanding
-            titleRow.contentDescription = if (expanding) "折叠查询条件" else "展开查询条件"
-            queryButton.animate().cancel()
-            if (expanding) {
-                queryButton.visibility = View.VISIBLE
-                queryButton.alpha = 0f
-                queryButton.animate()
-                    .alpha(if (emptyRoomsLoading) .58f else 1f)
-                    .setDuration(180L)
-                    .setStartDelay(55L)
-                    .start()
-            } else {
-                queryButton.animate()
-                    .alpha(0f)
-                    .setDuration(110L)
-                    .withEndAction {
-                        if (!emptyRoomQueryExpanded) queryButton.visibility = View.GONE
-                        queryButton.alpha = if (emptyRoomsLoading) .58f else 1f
-                    }
-                    .start()
-            }
-            animateEmptyRoomCollapsible(panel, queryControls, toggle, expanding, "查询条件")
-        }
-        titleRow.setOnClickListener { toggleQuery() }
-        toggle.setOnClickListener { toggleQuery() }
-        addView(panel)
-    }
-
-    private fun emptyRoomCollapseButton(expanded: Boolean, targetName: String): ImageButton = ImageButton(this).apply {
-        setImageResource(R.drawable.ic_expand_chevron)
-        imageTintList = ColorStateList.valueOf(activeThemeColors.accent)
-        scaleType = ImageView.ScaleType.CENTER
-        setPadding(dp(5), dp(5), dp(5), dp(5))
-        background = ColorDrawable(Color.TRANSPARENT)
-        rotation = if (expanded) 180f else 0f
-        contentDescription = if (expanded) "折叠$targetName" else "展开$targetName"
-        isClickable = true
-        isFocusable = true
-    }
-
-    private fun animateEmptyRoomCollapsible(
-        panel: LinearLayout,
-        controls: View,
-        toggle: ImageButton,
-        expanding: Boolean,
-        targetName: String
-    ) {
-        toggle.isClickable = false
-        controls.animate().cancel()
-        toggle.animate().cancel()
-        toggle.animate()
-            .rotation(if (expanding) 180f else 0f)
-            .setDuration(230L)
-            .setInterpolator(PathInterpolator(.2f, .78f, .2f, 1f))
-            .start()
-
-        val layoutParams = controls.layoutParams as LinearLayout.LayoutParams
-        val expandedLayoutHeight = layoutParams.height
-        // queryControls 展开时有 13dp 上间距。若只动画高度而不动画间距，
-        // 展开第一帧会先向下跳 13dp、收起结束时会因为间距突然消失而向上弹一下。
-        val expandedTopMargin = layoutParams.topMargin
-        val startHeight: Int
-        val endHeight: Int
-        if (expanding) {
-            controls.visibility = View.VISIBLE
-            controls.alpha = 0f
-            controls.translationY = -dp(5f).toFloat()
-            startHeight = 0
-            endHeight = if (expandedLayoutHeight > 0) {
-                expandedLayoutHeight
-            } else {
-                val availableWidth = (panel.width - panel.paddingLeft - panel.paddingRight).coerceAtLeast(1)
-                controls.measure(
-                    View.MeasureSpec.makeMeasureSpec(availableWidth, View.MeasureSpec.EXACTLY),
-                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
-                )
-                controls.measuredHeight
-            }
-            layoutParams.height = 0
-            layoutParams.topMargin = 0
-        } else {
-            startHeight = controls.height.coerceAtLeast(controls.measuredHeight)
-            endHeight = 0
-        }
-        controls.layoutParams = layoutParams
-
-        ValueAnimator.ofInt(startHeight, endHeight).apply {
-            duration = 260L
-            interpolator = PathInterpolator(.2f, .78f, .2f, 1f)
-            addUpdateListener { animator ->
-                val fraction = animator.animatedFraction
-                layoutParams.height = animator.animatedValue as Int
-                layoutParams.topMargin = if (expanding) {
-                    (expandedTopMargin * fraction).toInt()
-                } else {
-                    (expandedTopMargin * (1f - fraction)).toInt()
-                }
-                controls.layoutParams = layoutParams
-                controls.alpha = if (expanding) fraction else 1f - fraction
-                controls.translationY = if (expanding) -dp(5f) * (1f - fraction) else -dp(5f) * fraction
-                panel.requestLayout()
-            }
-            addListener(object : android.animation.AnimatorListenerAdapter() {
-                override fun onAnimationEnd(animation: android.animation.Animator) {
-                    if (expanding) {
-                        layoutParams.height = expandedLayoutHeight
-                        layoutParams.topMargin = expandedTopMargin
-                        controls.layoutParams = layoutParams
-                        controls.alpha = 1f
-                        controls.translationY = 0f
-                        controls.visibility = View.VISIBLE
-                    } else {
-                        // Hide the zero-height view before restoring WRAP_CONTENT. Restoring
-                        // the expanded height while it is still visible produces a one-frame
-                        // layout jump at the end of the collapse animation.
-                        controls.visibility = View.GONE
-                        controls.alpha = 1f
-                        controls.translationY = 0f
-                        layoutParams.height = expandedLayoutHeight
-                        // GONE 时恢复上间距不影响布局，下一次展开才有正确的起始值。
-                        layoutParams.topMargin = expandedTopMargin
-                        controls.layoutParams = layoutParams
-                    }
-                    toggle.contentDescription = if (expanding) "折叠$targetName" else "展开$targetName"
-                    toggle.isClickable = true
-                }
-            })
-            start()
-        }
-    }
-
-    private fun emptyRoomFilterCard(label: String, value: String, onClick: () -> Unit): View =
-        createEmptyRoomLiquidFilterCardView(
+        syncEmptyRoomUiState()
+        return createEmptyRoomLiquidPageView(
             context = this,
-            label = label,
-            value = value,
+            uiState = emptyRoomUiState,
             pageBackgroundBitmap = currentPageBackgroundBitmap,
             pageBackgroundScrim = customBackgroundScrimColor(),
             textPalette = scheduleTextPalette,
-            onClick = onClick
+            onCampusChange = { campus ->
+                if (campus != emptyRoomCampus) {
+                    emptyRoomCampus = campus
+                    emptyRoomSelectedRoom = null
+                    onEmptyRoomQueryParamsChanged()
+                }
+            },
+            onWeekChange = { week ->
+                val clamped = week.coerceIn(1, 20)
+                if (clamped != emptyRoomWeek) {
+                    emptyRoomWeek = clamped
+                    emptyRoomSelectedRoom = null
+                    onEmptyRoomQueryParamsChanged()
+                }
+            },
+            onPickWeekClick = {
+                showEmptyRoomFilterPicker(
+                    "选择周次",
+                    (1..20).map { "第${it}周" to it.toString() },
+                    emptyRoomWeek.toString()
+                ) { picked ->
+                    val clamped = picked.toIntOrNull()?.coerceIn(1, 20) ?: return@showEmptyRoomFilterPicker
+                    if (clamped != emptyRoomWeek) {
+                        emptyRoomWeek = clamped
+                        emptyRoomSelectedRoom = null
+                        onEmptyRoomQueryParamsChanged()
+                    }
+                }
+            },
+            onWeekdayChange = { weekday ->
+                val clamped = weekday.coerceIn(1, 7)
+                if (clamped != emptyRoomWeekday) {
+                    emptyRoomWeekday = clamped
+                    emptyRoomSelectedRoom = null
+                    onEmptyRoomQueryParamsChanged()
+                }
+            },
+            onSectionChange = { sectionCode ->
+                if (sectionCode != emptyRoomSectionCode) {
+                    emptyRoomSectionCode = sectionCode
+                    onEmptyRoomQueryParamsChanged()
+                }
+            },
+            onNowClick = {
+                val prevCampus = emptyRoomCampus
+                val prevWeek = emptyRoomWeek
+                val prevWeekday = emptyRoomWeekday
+                val prevSection = emptyRoomSectionCode
+                syncEmptyRoomDefaultsToNow()
+                val changed = prevCampus != emptyRoomCampus ||
+                    prevWeek != emptyRoomWeek ||
+                    prevWeekday != emptyRoomWeekday ||
+                    prevSection != emptyRoomSectionCode
+                if (changed) {
+                    emptyRoomSelectedRoom = null
+                    onEmptyRoomQueryParamsChanged(forceRefresh = false)
+                } else {
+                    val key = emptyRoomCacheKey(emptyRoomCampus, emptyRoomWeek, emptyRoomWeekday, emptyRoomSectionCode)
+                    if (emptyRoomCache[key] == null) {
+                        refreshEmptyRooms(forceRefresh = false)
+                    }
+                }
+            },
+            onToggleContinuous = {
+                if (!emptyRoomOnlyContinuous && nextEmptyRoomSectionCode(emptyRoomSectionCode) == null) {
+                    showLiquidToast("晚间为当日最后一节，无下一节连空", LiquidToastVisual.TEXT)
+                } else {
+                    emptyRoomOnlyContinuous = !emptyRoomOnlyContinuous
+                    if (emptyRoomOnlyContinuous) {
+                        prefetchNextSectionEmptyRooms()
+                    }
+                    syncEmptyRoomUiState()
+                }
+            },
+            onToggleOnlyFavorites = {
+                emptyRoomOnlyFavorites = !emptyRoomOnlyFavorites
+                syncEmptyRoomUiState()
+            },
+            onSearchQueryChange = { query ->
+                emptyRoomSearchQuery = query
+                syncEmptyRoomUiState()
+            },
+            onClearAllFilters = {
+                emptyRoomSearchQuery = ""
+                emptyRoomOnlyContinuous = false
+                emptyRoomOnlyFavorites = false
+                syncEmptyRoomUiState()
+            },
+            onRoomClick = { buildingTitle, room ->
+                val current = emptyRoomSelectedRoom
+                emptyRoomSelectedRoom = if (
+                    current != null &&
+                    current.first == buildingTitle &&
+                    emptyRoomMatchKey(current.second) == emptyRoomMatchKey(room)
+                ) {
+                    null
+                } else {
+                    buildingTitle to room
+                }
+                syncEmptyRoomUiState()
+            },
+            onCloseInspector = {
+                emptyRoomSelectedRoom = null
+                syncEmptyRoomUiState()
+            },
+            onToggleRoomFavorite = { room ->
+                ensureEmptyRoomFavoritesLoaded()
+                val key = emptyRoomMatchKey(room)
+                val added = if (key in emptyRoomFavorites) {
+                    emptyRoomFavorites.remove(key)
+                    false
+                } else {
+                    emptyRoomFavorites.add(key)
+                    true
+                }
+                getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
+                    .putStringSet(KEY_EMPTY_ROOM_FAVORITES, emptyRoomFavorites.toSet())
+                    .apply()
+                syncEmptyRoomUiState()
+                showLiquidToast(
+                    if (added) "已收藏 $room" else "已取消收藏 $room",
+                    LiquidToastVisual.SUCCESS,
+                    1_600L
+                )
+            },
+            onCopyRoom = { buildingTitle, room ->
+                val textToCopy = "$buildingTitle $room"
+                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("classroom", textToCopy))
+                showLiquidToast("已复制：$textToCopy", LiquidToastVisual.SUCCESS, 1_800L)
+            },
+            onLoadFullDay = { loadFullDayEmptyRooms() },
+            onRetry = { refreshEmptyRooms(forceRefresh = true) }
         )
+    }
 
     private fun selectionFilterCard(
         label: String,
@@ -3209,49 +3140,7 @@ class MainActivity : ComponentActivity() {
         addView(content)
     }
 
-    private fun emptyRoomResultSurface(): MaterialCardView = MaterialCardView(this).apply {
-        radius = dp(23f).toFloat()
-        cardElevation = 0f
-        if (activeThemeColors.isDark) {
-            strokeWidth = 0
-            setCardBackgroundColor(Color.rgb(31, 31, 33))
-        } else {
-            strokeWidth = dp(1)
-            strokeColor = Color.argb(92, 255, 255, 255)
-            setCardBackgroundColor(Color.argb(104, 216, 225, 242))
-        }
-    }
-
-    private fun buildEmptyRoomResults(
-        result: RemoteEmptyRoomResult,
-        groups: List<EmptyRoomGroup>
-    ): View = verticalLayout().apply {
-        contentDescription = "${result.campus}空闲教室列表"
-        groups.forEachIndexed { groupIndex, group ->
-            val groupStateKey = "${result.campus}:${group.title}"
-            val groupExpanded = groupStateKey !in collapsedEmptyRoomGroups
-            val groupCard = createEmptyRoomLiquidGroupCardView(
-                context = this@MainActivity,
-                groupKey = groupStateKey,
-                title = group.title,
-                accentColor = group.accent,
-                rooms = group.rooms,
-                initiallyExpanded = groupExpanded,
-                pageBackgroundBitmap = currentPageBackgroundBitmap,
-                pageBackgroundScrim = customBackgroundScrimColor(),
-                textPalette = scheduleTextPalette
-            ) { expanded ->
-                if (expanded) collapsedEmptyRoomGroups.remove(groupStateKey)
-                else collapsedEmptyRoomGroups.add(groupStateKey)
-            }
-            addView(
-                groupCard,
-                if (groupIndex == groups.lastIndex) matchWrapParams() else spacedParams(dp(11))
-            )
-        }
-    }
-
-    private fun groupEmptyRooms(result: RemoteEmptyRoomResult): List<EmptyRoomGroup> {
+    private fun groupEmptyRooms(result: RemoteEmptyRoomResult): List<EmptyRoomBuildingGroup> {
         val rooms = result.rooms.asSequence()
             .map { it.trim().removePrefix("@").trim() }
             .filter { it.isNotBlank() && shouldDisplayEmptyRoom(result.campus, it) }
@@ -3271,8 +3160,7 @@ class MainActivity : ComponentActivity() {
             )
             "泮河校区" -> linkedMapOf(
                 ("中央片区" to Color.rgb(102, 146, 211)) to mutableListOf<String>(),
-                ("东南片区" to Color.rgb(219, 132, 116)) to mutableListOf(),
-                ("其他教室" to Color.rgb(91, 176, 166)) to mutableListOf()
+                ("东南片区" to Color.rgb(219, 132, 116)) to mutableListOf()
             )
             else -> linkedMapOf(
                 ("22号楼" to Color.rgb(137, 129, 198)) to mutableListOf<String>(),
@@ -3295,7 +3183,7 @@ class MainActivity : ComponentActivity() {
                 "泮河校区" -> when {
                     key.startsWith("19#") -> "东南片区"
                     key.firstOrNull() in setOf('N', 'W', 'E', 'S') -> "中央片区"
-                    else -> "其他教室"
+                    else -> null
                 }
                 else -> if (key.startsWith("22#")) "22号楼" else "其他教室"
             }
@@ -3304,7 +3192,7 @@ class MainActivity : ComponentActivity() {
 
         return buckets.mapNotNull { (definition, groupedRooms) ->
             groupedRooms.takeIf { it.isNotEmpty() }?.let {
-                EmptyRoomGroup(definition.first, definition.second, it)
+                EmptyRoomBuildingGroup(definition.first, definition.second, it)
             }
         }
     }
@@ -3319,33 +3207,33 @@ class MainActivity : ComponentActivity() {
         return true
     }
 
-    private fun emptyRoomMatchKey(room: String): String = room
-        .replace(Regex("\\s+"), "")
-        .replace('＃', '#')
-        .replace('Ｓ', 'S')
-        .uppercase(Locale.ROOT)
-
     private fun emptyRoomNaturalSortKey(room: String): String = Regex("\\d+")
         .replace(emptyRoomMatchKey(room)) { match -> match.value.padStart(7, '0') }
 
-    private fun onEmptyRoomFilterChanged() {
+    private fun onEmptyRoomQueryParamsChanged(forceRefresh: Boolean = false) {
         emptyRoomRequestGeneration++
-        emptyRoomsLoading = false
+        emptyRoomContinuousGeneration++
+        emptyRoomFullDayGeneration++
+        emptyRoomContinuousLoading = false
+        emptyRoomFullDayLoading = false
         emptyRoomLoadError = null
-        refreshVisibleEmptyRooms()
-    }
 
-    private fun collapseEmptyRoomResultGroups(result: RemoteEmptyRoomResult) {
-        val campusPrefix = "${result.campus}:"
-        collapsedEmptyRoomGroups.removeAll { it.startsWith(campusPrefix) }
-        groupEmptyRooms(result).forEach { group ->
-            collapsedEmptyRoomGroups.add("${result.campus}:${group.title}")
+        val cached = emptyRoomCache[
+            emptyRoomCacheKey(emptyRoomCampus, emptyRoomWeek, emptyRoomWeekday, emptyRoomSectionCode)
+        ]
+        if (!forceRefresh && cached != null) {
+            emptyRoomResult = cached
+            emptyRoomsLoading = false
+            syncEmptyRoomUiState()
+            if (emptyRoomOnlyContinuous) prefetchNextSectionEmptyRooms()
+            return
         }
+        refreshEmptyRooms(forceRefresh = forceRefresh)
+        if (emptyRoomOnlyContinuous) prefetchNextSectionEmptyRooms()
     }
 
-    private fun refreshEmptyRooms() {
+    private fun refreshEmptyRooms(forceRefresh: Boolean = true) {
         if (currentMainSection != 3) return
-        if (emptyRoomsLoading) return
         val preferences = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         val account = preferences.getString(KEY_ACCOUNT, "").orEmpty()
         val password = preferences.getString(KEY_PASSWORD, "").orEmpty()
@@ -3353,28 +3241,39 @@ class MainActivity : ComponentActivity() {
         val week = emptyRoomWeek
         val weekday = emptyRoomWeekday
         val section = emptyRoomSectionCode
-        val generation = ++emptyRoomRequestGeneration
+        val cacheKey = emptyRoomCacheKey(campus, week, weekday, section)
 
+        if (!forceRefresh) {
+            emptyRoomCache[cacheKey]?.let { cached ->
+                emptyRoomResult = cached
+                emptyRoomsLoading = false
+                emptyRoomLoadError = null
+                syncEmptyRoomUiState()
+                return
+            }
+        }
+
+        val generation = ++emptyRoomRequestGeneration
         if (account.isBlank() || password.isBlank()) {
             emptyRoomsLoading = false
             emptyRoomLoadError = "登录信息不完整，请重新登录后再查询空教室。"
-            emptyRoomQueryExpanded = false
-            refreshVisibleEmptyRooms()
+            syncEmptyRoomUiState()
+            return
+        }
+
+        if (account == "114514") {
+            val result = sampleEmptyRoomResult(campus, week, weekday, section)
+            emptyRoomCache[cacheKey] = result
+            emptyRoomResult = result
+            emptyRoomsLoading = false
+            emptyRoomLoadError = null
+            syncEmptyRoomUiState()
             return
         }
 
         emptyRoomsLoading = true
         emptyRoomLoadError = null
-        refreshVisibleEmptyRooms()
-        if (account == "114514") {
-            val result = sampleEmptyRoomResult(campus, week, weekday, section)
-            collapseEmptyRoomResultGroups(result)
-            emptyRoomResult = result
-            emptyRoomsLoading = false
-            emptyRoomQueryExpanded = false
-            refreshVisibleEmptyRooms()
-            return
-        }
+        syncEmptyRoomUiState()
 
         networkExecutor.execute {
             try {
@@ -3382,13 +3281,15 @@ class MainActivity : ComponentActivity() {
                     account, password, campus, week, weekday, section
                 )
                 runOnUiThread {
-                    if (generation != emptyRoomRequestGeneration) return@runOnUiThread
-                    collapseEmptyRoomResultGroups(result)
+                    emptyRoomCache[cacheKey] = result
+                    if (generation != emptyRoomRequestGeneration) {
+                        syncEmptyRoomUiState()
+                        return@runOnUiThread
+                    }
                     emptyRoomResult = result
                     emptyRoomsLoading = false
                     emptyRoomLoadError = null
-                    emptyRoomQueryExpanded = false
-                    refreshVisibleEmptyRooms()
+                    syncEmptyRoomUiState()
                 }
             } catch (error: Exception) {
                 PocketBaseTelemetry.reportError(this@MainActivity, "empty_room", error)
@@ -3397,17 +3298,121 @@ class MainActivity : ComponentActivity() {
                     emptyRoomsLoading = false
                     emptyRoomLoadError = error.message?.replace(Regex("\\s+"), " ")?.take(180)
                         ?: "教务系统暂时无法查询空教室，请稍后重试。"
-                    emptyRoomQueryExpanded = false
-                    refreshVisibleEmptyRooms()
+                    syncEmptyRoomUiState()
                 }
             }
         }
     }
 
-    private fun refreshVisibleEmptyRooms() {
-        if (currentMainSection != 3) return
-        val host = mainSectionHost ?: return
-        replaceMainSection(host, buildEmptyRoomSection(), 3, 0f, 170L)
+    private fun prefetchNextSectionEmptyRooms() {
+        val nextSection = nextEmptyRoomSectionCode(emptyRoomSectionCode) ?: return
+        val campus = emptyRoomCampus
+        val week = emptyRoomWeek
+        val weekday = emptyRoomWeekday
+        val nextKey = emptyRoomCacheKey(campus, week, weekday, nextSection)
+        if (emptyRoomCache[nextKey] != null) return
+
+        val preferences = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+        val account = preferences.getString(KEY_ACCOUNT, "").orEmpty()
+        val password = preferences.getString(KEY_PASSWORD, "").orEmpty()
+        if (account.isBlank() || password.isBlank()) return
+
+        if (account == "114514") {
+            emptyRoomCache[nextKey] = sampleEmptyRoomResult(campus, week, weekday, nextSection)
+            syncEmptyRoomUiState()
+            return
+        }
+
+        val generation = ++emptyRoomContinuousGeneration
+        emptyRoomContinuousLoading = true
+        syncEmptyRoomUiState()
+
+        networkExecutor.execute {
+            try {
+                val result = SdauCourseRepository().queryEmptyRooms(
+                    account, password, campus, week, weekday, nextSection
+                )
+                runOnUiThread {
+                    emptyRoomCache[nextKey] = result
+                    if (generation == emptyRoomContinuousGeneration) {
+                        emptyRoomContinuousLoading = false
+                    }
+                    syncEmptyRoomUiState()
+                }
+            } catch (_: Exception) {
+                runOnUiThread {
+                    if (generation == emptyRoomContinuousGeneration) {
+                        emptyRoomContinuousLoading = false
+                        syncEmptyRoomUiState()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun loadFullDayEmptyRooms() {
+        if (emptyRoomFullDayLoading) return
+        val campus = emptyRoomCampus
+        val week = emptyRoomWeek
+        val weekday = emptyRoomWeekday
+        val missingSections = emptyRoomSectionSlots()
+            .map { it.code }
+            .filter { emptyRoomCache[emptyRoomCacheKey(campus, week, weekday, it)] == null }
+        if (missingSections.isEmpty()) {
+            syncEmptyRoomUiState()
+            return
+        }
+
+        val preferences = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+        val account = preferences.getString(KEY_ACCOUNT, "").orEmpty()
+        val password = preferences.getString(KEY_PASSWORD, "").orEmpty()
+        if (account.isBlank() || password.isBlank()) {
+            showLiquidToast("登录信息不完整，无法查询全天", LiquidToastVisual.ERROR)
+            return
+        }
+
+        if (account == "114514") {
+            missingSections.forEach { sec ->
+                emptyRoomCache[emptyRoomCacheKey(campus, week, weekday, sec)] =
+                    sampleEmptyRoomResult(campus, week, weekday, sec)
+            }
+            syncEmptyRoomUiState()
+            showLiquidToast("已加载全天 7 节空闲分布", LiquidToastVisual.SUCCESS, 1_800L)
+            return
+        }
+
+        val generation = ++emptyRoomFullDayGeneration
+        emptyRoomFullDayLoading = true
+        syncEmptyRoomUiState()
+
+        networkExecutor.execute {
+            val repo = SdauCourseRepository()
+            var failed = false
+            for (sec in missingSections) {
+                if (generation != emptyRoomFullDayGeneration) return@execute
+                try {
+                    val result = repo.queryEmptyRooms(account, password, campus, week, weekday, sec)
+                    val secKey = emptyRoomCacheKey(campus, week, weekday, sec)
+                    runOnUiThread {
+                        emptyRoomCache[secKey] = result
+                        syncEmptyRoomUiState()
+                    }
+                } catch (_: Exception) {
+                    failed = true
+                }
+            }
+            runOnUiThread {
+                if (generation == emptyRoomFullDayGeneration) {
+                    emptyRoomFullDayLoading = false
+                    syncEmptyRoomUiState()
+                    if (failed) {
+                        showLiquidToast("部分节次查询失败，可点击重试", LiquidToastVisual.TEXT)
+                    } else {
+                        showLiquidToast("已加载全天 7 节空闲分布", LiquidToastVisual.SUCCESS, 1_800L)
+                    }
+                }
+            }
+        }
     }
 
     private fun sampleEmptyRoomResult(
@@ -3416,17 +3421,29 @@ class MainActivity : ComponentActivity() {
         weekday: Int,
         sectionCode: String
     ): RemoteEmptyRoomResult {
-        val rooms = when (campus) {
+        val pool = when (campus) {
             "泮河校区" -> listOf(
-                "N104", "W205", "E308", "S514", "19#201", "19#403",
+                "N104", "N106", "N201", "N205", "N302", "N306",
+                "W103", "W205", "W209", "W304",
+                "E102", "E204", "E308", "E401",
+                "S105", "S207", "S309", "S514",
+                "19#102", "19#201", "19#206", "19#304", "19#403",
                 "线上教学", "南校区体育羽毛球馆", "南校实践环节地点化学实践S"
             )
-            "西北片区" -> listOf("22#205", "22#302", "22#402")
+            "西北片区" -> listOf(
+                "22#101", "22#104", "22#205", "22#208", "22#302", "22#306", "22#402", "22#405"
+            )
             else -> listOf(
-                "5N101", "5N202", "5N306", "5S111", "5S416",
-                "文理大楼503", "北校12号楼310", "线上教学"
+                "5N101", "5N103", "5N105", "5N202", "5N204", "5N207", "5N301", "5N306", "5N402",
+                "5S104", "5S111", "5S203", "5S208", "5S305", "5S416",
+                "文理大楼105", "文理大楼204", "文理大楼212", "文理大楼308", "文理大楼503",
+                "北校12号楼205", "北校12号楼310", "9#201", "14#102", "线上教学"
             )
         }
+        val rooms = pool.filterIndexed { index, _ ->
+            val seed = (week * 7 + weekday * 13 + sectionCode.hashCode() + index * 31) and 0x7FFFFFFF
+            seed % 4 != 0
+        }.ifEmpty { pool.take(4) }
         return RemoteEmptyRoomResult(
             selectedTerm(), week, campus, weekday, sectionCode,
             rooms.map(::normalizeClassroomName)
@@ -3487,25 +3504,6 @@ class MainActivity : ComponentActivity() {
         }.start()
     }
 
-    private fun emptyRoomWeekdayLabel(day: Int): String = when (day) {
-        1 -> "星期一"
-        2 -> "星期二"
-        3 -> "星期三"
-        4 -> "星期四"
-        5 -> "星期五"
-        6 -> "星期六"
-        else -> "星期日"
-    }
-
-    private fun emptyRoomSectionLabel(code: String): String = when (code) {
-        "0102" -> "第一大节"
-        "0304" -> "第二大节"
-        "0506" -> "第三大节"
-        "0708" -> "第四大节"
-        "0910" -> "第五大节"
-        else -> code
-    }
-
     private fun defaultEmptyRoomSection(now: Calendar = Calendar.getInstance()): String {
         val minute = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE)
         val starts = currentStartMinutes()
@@ -3527,6 +3525,7 @@ class MainActivity : ComponentActivity() {
             if (day == Calendar.SUNDAY) 7 else day - 1
         }
         emptyRoomSectionCode = defaultEmptyRoomSection(now)
+        emptyRoomDefaultsInitialized = true
     }
 
     private fun defaultEmptyRoomCampus(): String {
@@ -3545,6 +3544,39 @@ class MainActivity : ComponentActivity() {
         if (highestCount == 0) return "泮河校区"
         val mostLikelyCampuses = campusCounts.filterValues { it == highestCount }.keys
         return mostLikelyCampuses.singleOrNull() ?: "泮河校区"
+    }
+
+    private fun emptyRoomGroupTitleForRoom(campus: String, room: String): String? {
+        val key = emptyRoomMatchKey(room)
+        return when (campus) {
+            "岱宗校区" -> when {
+                key.startsWith("5N") -> "5N"
+                key.startsWith("5S") -> "5S"
+                key.contains("文理大楼") -> "文理大楼"
+                key.startsWith("9#") -> "9号楼"
+                key.startsWith("12#") || key.contains("12号楼") -> "12号楼"
+                key.startsWith("14#") -> "14号楼"
+                else -> null
+            }
+            "泮河校区" -> when {
+                key.startsWith("19#") -> "东南片区"
+                key.firstOrNull() in setOf('N', 'W', 'E', 'S') -> "中央片区"
+                else -> null
+            }
+            else -> if (key.startsWith("22#")) "22号楼" else null
+        }
+    }
+
+    private fun defaultEmptyRoomPreferredGroup(campus: String): String? {
+        val counts = linkedMapOf<String, Int>()
+        activeScheduleCourses().forEach { course ->
+            if (emptyRoomCampusForRoom(course.room) == campus) {
+                emptyRoomGroupTitleForRoom(campus, course.room)?.let { groupTitle ->
+                    counts[groupTitle] = (counts[groupTitle] ?: 0) + 1
+                }
+            }
+        }
+        return counts.maxByOrNull { it.value }?.key
     }
 
     private fun emptyRoomCampusForRoom(room: String): String? {
@@ -3580,13 +3612,21 @@ class MainActivity : ComponentActivity() {
             pageBackgroundBitmap = currentPageBackgroundBitmap,
             pageBackgroundScrim = customBackgroundScrimColor(),
             textPalette = scheduleTextPalette,
+            modeSelectorExpanded = scoreModeSelectorExpanded,
             termSelectorExpanded = scoreTermSelectorExpanded,
             scoreUpdatesEnabled = scoreUpdatesEnabled,
+            onModeClick = ::requestScoreModePicker,
             onTermClick = ::requestScoreTermPicker,
             onScoreReminderClick = ::showScoreReminderDialog,
             onScoreClick = ::showScoreDetail,
             onExport = { exportScoreImage(result.term) }
         )
+    }
+
+    private fun requestScoreModePicker(bounds: android.graphics.Rect) {
+        if (scoreModeOverlay != null || scoreModeMenuCapturePending) return
+        scoreModeSelectorExpanded.value = true
+        showScoreModePicker(bounds)
     }
 
     private fun requestScoreTermPicker(bounds: android.graphics.Rect) {
@@ -3894,9 +3934,14 @@ class MainActivity : ComponentActivity() {
 
     private fun addGradeHeader(body: LinearLayout, term: String) {
         val header = horizontalLayout().apply { gravity = Gravity.CENTER_VERTICAL }
-        header.addView(text("成绩", 28f, scheduleTextPalette.primary, Typeface.BOLD).apply {
-            applyScheduleTextHalo()
-        }, LinearLayout.LayoutParams(0, -2, 1f))
+        val titleSelector = createScoreModeTitleView(
+            context = this,
+            title = "成绩",
+            textPalette = scheduleTextPalette,
+            expanded = scoreModeSelectorExpanded,
+            onClick = ::requestScoreModePicker
+        )
+        header.addView(titleSelector, LinearLayout.LayoutParams(0, -2, 1f))
         val selector = createScoreTermSelectorView(
             context = this,
             term = term,
@@ -3956,11 +4001,17 @@ class MainActivity : ComponentActivity() {
             )
             else -> verticalLayout().apply {
                 gravity = Gravity.CENTER
-                addView(ProgressBar(this@MainActivity).apply {
-                    isIndeterminate = true
-                    indeterminateTintList = ColorStateList.valueOf(activeThemeColors.accent)
-                    contentDescription = "加载成绩"
-                }, LinearLayout.LayoutParams(dp(38), dp(38)))
+                if (CampusThemeController.isMaterialDesign) {
+                    addView(createMaterialLoadingSpinnerView(this@MainActivity, 38).apply {
+                        contentDescription = "加载成绩"
+                    }, LinearLayout.LayoutParams(dp(42), dp(42)))
+                } else {
+                    addView(ProgressBar(this@MainActivity).apply {
+                        isIndeterminate = true
+                        indeterminateTintList = ColorStateList.valueOf(activeThemeColors.accent)
+                        contentDescription = "加载成绩"
+                    }, LinearLayout.LayoutParams(dp(38), dp(38)))
+                }
             }
         }
         body.addView(state, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -3979,6 +4030,93 @@ class MainActivity : ComponentActivity() {
                 location[1] + anchor.height
             )
         )
+    }
+
+    private fun showScoreModePicker(anchorBoundsInWindow: Rect) {
+        if (scoreModeOverlay != null || scoreModeMenuCapturePending) return
+        val modes = listOf("课程成绩", "等级考试")
+        val currentLabel = if (scoreViewMode == ScoreViewMode.GRADE_EXAMS) "等级考试" else "课程成绩"
+        val hostLocation = IntArray(2)
+        pageHost.getLocationInWindow(hostLocation)
+        val menuWidth = dp(148)
+        val horizontalMargin = dp(12)
+        val anchorLeft = anchorBoundsInWindow.left - hostLocation[0]
+        val anchorTop = anchorBoundsInWindow.top - hostLocation[1]
+        val anchorBottom = anchorBoundsInWindow.bottom - hostLocation[1]
+        val menuX = anchorLeft.coerceIn(
+            horizontalMargin,
+            (pageHost.width - menuWidth - horizontalMargin).coerceAtLeast(horizontalMargin)
+        )
+        val desiredHeight = dp(modes.size * 44 + 12)
+        val belowY = anchorBottom + dp(4)
+        val belowSpace = pageHost.height - belowY - dp(12)
+        val useBelow = belowSpace >= minOf(desiredHeight, dp(100))
+        val maxMenuHeight: Int
+        val menuY: Int
+        if (useBelow) {
+            menuY = belowY.coerceAtLeast(dp(12))
+            maxMenuHeight = minOf(desiredHeight, belowSpace).coerceAtLeast(dp(88))
+        } else {
+            maxMenuHeight = minOf(desiredHeight, anchorTop - dp(16)).coerceAtLeast(dp(88))
+            menuY = (anchorTop - dp(4) - maxMenuHeight).coerceAtLeast(dp(12))
+        }
+
+        scoreModeMenuCapturePending = true
+        captureUpdateBackdrop { pageSnapshot ->
+            scoreModeMenuCapturePending = false
+            if (isFinishing || isDestroyed || scoreModeOverlay != null) {
+                scoreModeSelectorExpanded.value = false
+                pageSnapshot?.takeUnless(Bitmap::isRecycled)?.recycle()
+                return@captureUpdateBackdrop
+            }
+            val menu = LiquidScoreTermDropdownView(
+                context = this,
+                pageSnapshot = pageSnapshot,
+                menuX = menuX,
+                menuY = menuY,
+                menuWidth = menuWidth,
+                maxMenuHeight = maxMenuHeight,
+                expandDownward = useBelow,
+                terms = modes,
+                selectedTerm = currentLabel,
+                onTermSelected = { modeLabel ->
+                    hideScoreModePicker {
+                        val nextMode = if (modeLabel == "等级考试") {
+                            ScoreViewMode.GRADE_EXAMS
+                        } else {
+                            ScoreViewMode.COURSE_SCORES
+                        }
+                        if (scoreViewMode != nextMode) {
+                            scoreViewMode = nextMode
+                            refreshVisibleGrades()
+                            if (nextMode == ScoreViewMode.GRADE_EXAMS) {
+                                loadEmbeddedGradeExams(forceRefresh = false)
+                            } else {
+                                refreshScores()
+                            }
+                        }
+                    }
+                },
+                onDismiss = { hideScoreModePicker() }
+            )
+            pageHost.addView(menu, matchParentParams())
+            scoreModeOverlay = menu
+        }
+    }
+
+    private fun hideScoreModePicker(afterDismiss: (() -> Unit)? = null) {
+        scoreModeSelectorExpanded.value = false
+        val overlay = scoreModeOverlay
+        if (overlay == null) {
+            afterDismiss?.invoke()
+            return
+        }
+        overlay.collapse {
+            if (scoreModeOverlay === overlay) scoreModeOverlay = null
+            pageHost.removeView(overlay)
+            overlay.releaseSnapshot()
+            afterDismiss?.invoke()
+        }
     }
 
     private fun showScoreTermPicker(anchorBoundsInWindow: Rect) {
@@ -4167,6 +4305,8 @@ class MainActivity : ComponentActivity() {
             initialWeek = formatWeekLabel(currentWeek),
             initialPalette = scheduleTextPalette,
             showRefresh = !viewingPublicSchedule,
+            pageBackgroundBitmap = currentPageBackgroundBitmap,
+            pageBackgroundScrim = customBackgroundScrimColor(),
             onLogout = { showLoginPage(true) },
             onRefresh = { showRefreshScheduleConfirmation() },
             onMore = ::showUpdateMenu
@@ -4229,665 +4369,6 @@ class MainActivity : ComponentActivity() {
             afterDismiss?.invoke()
         }.start()
     }
-
-    private fun showDormElectricityPage() {
-        if (dormElectricityOverlay != null) return
-        val page = LiquidDormElectricityPageView(
-            context = this,
-            pageBackgroundBitmap = currentPageBackgroundBitmap,
-            pageBackgroundScrim = customBackgroundScrimColor(),
-            textPalette = scheduleTextPalette,
-            onBack = ::hideDormElectricityPage,
-            onRefresh = {
-                dormElectricityPreferences().edit().clear().apply()
-                loadDormCampuses(false, inferDormCampusFromSchedule())
-            },
-            onCampusSelected = ::selectDormCampus,
-            onBuildingSelected = ::selectDormBuilding,
-            onRoomSelected = ::selectDormRoom,
-            onEquipmentSelected = ::selectDormEquipment,
-            onQuery = ::queryDormElectricity,
-            onLoadDailyPower = ::loadDormDailyPower,
-            onRecharge = ::rechargeDormElectricity,
-            onSaveRechargeQr = ::saveDormRechargeQrToGallery,
-            onLoadRechargeHistory = ::loadDormRechargeHistory,
-            onSyncRechargeHistory = ::syncDormRechargeHistory,
-            onRechargeHistoryVisibilityChanged = ::setDormHistoryVisible,
-            onDeleteRechargeHistory = ::deleteDormRechargeHistory,
-            onCompleteRechargeQr = ::completeDormRechargeQr,
-            onCancelRechargeQr = ::cancelDormRechargeQr
-        )
-        dormElectricityOverlay = page
-        dormElectricityState = restoredDormElectricityState()
-        page.render(dormElectricityState)
-        pageHost.addView(page, matchParentParams())
-        page.alpha = 0f
-        page.animate().alpha(1f).setDuration(220L).start()
-        loadDormCampuses(restoreSelection = true)
-    }
-
-    private fun hideDormElectricityPage() {
-        val overlay = dormElectricityOverlay ?: return
-        dormElectricityOverlay = null
-        invalidateDormRequests()
-        overlay.animate().alpha(0f).setDuration(180L)
-            .withEndAction { pageHost.removeView(overlay) }.start()
-    }
-
-    private fun updateDormElectricityState(transform: (DormElectricityUiState) -> DormElectricityUiState) {
-        dormElectricityState = transform(dormElectricityState)
-        dormElectricityOverlay?.render(dormElectricityState)
-    }
-
-    /** Invalidate all callbacks before changing room/line; a previous room must never overwrite this one. */
-    private fun invalidateDormRequests() {
-        stopDormHistoryPolling()
-        dormHistoryVisible = false
-        dormHistoryPollTargets = DormHistoryPollTargets()
-        dormElectricityRequestGeneration++
-        dormHistoryRequestGeneration++
-        dormHistoryPage = 0
-        dormRechargeVerificationGeneration++
-        dormRechargeVerificationRunnable?.let(window.decorView::removeCallbacks)
-        dormRechargeVerificationRunnable = null
-        dormRechargeVerificationRunning = false
-        pendingDormPayment = null
-        dormPaymentQrResolver.cancel()
-    }
-
-    private fun clearDormResult(state: DormElectricityUiState) = state.copy(
-        reading = null, lastQuery = null, error = null, rechargeQr = null, rechargeError = null,
-        dailyPower = null, dailyPowerError = null,
-        rechargeHistory = emptyList(), historyLoading = false, historyError = null, historyHasMore = false
-    )
-
-    private fun dormElectricityPreferences() = getSharedPreferences("dorm_electricity", MODE_PRIVATE)
-
-    private fun restoredDormElectricityState(): DormElectricityUiState {
-        val preferences = dormElectricityPreferences()
-        fun savedOption(key: String): DormElectricityOption? {
-            val code = preferences.getString("${key}_code", null).orEmpty()
-            val label = preferences.getString("${key}_label", null).orEmpty()
-            return if (code.isBlank() || label.isBlank()) null else DormElectricityOption(label, code)
-        }
-        val campus = savedOption("campus")
-        val building = savedOption("building")
-        val room = savedOption("room")
-        val equipment = savedOption("equipment")
-        return DormElectricityUiState(
-            campuses = listOfNotNull(campus), buildings = listOfNotNull(building), rooms = listOfNotNull(room),
-            equipmentTypes = listOfNotNull(equipment), campus = campus, building = building,
-            room = room, equipment = equipment, loading = DormElectricityLoading.CAMPUSES
-        )
-    }
-
-    private fun loadDormCampuses(restoreSelection: Boolean, preferredCampusLabel: String? = null) {
-        val page = dormElectricityOverlay ?: return
-        invalidateDormRequests()
-        val generation = dormElectricityRequestGeneration
-        updateDormElectricityState {
-            clearDormResult(it).copy(loading = DormElectricityLoading.CAMPUSES)
-        }
-        networkExecutor.execute {
-            val result = runCatching { dormElectricityRepository.loadCampuses(forceRefresh = !restoreSelection) }
-            runOnUiThread {
-                if (generation != dormElectricityRequestGeneration || dormElectricityOverlay !== page) return@runOnUiThread
-                result.onSuccess { campuses ->
-                    val savedLabel = if (restoreSelection) dormElectricityPreferences().getString("campus_label", null) else null
-                    val campus = campuses.firstOrNull { it.label == savedLabel }
-                        ?: campuses.firstOrNull { it.label == preferredCampusLabel }
-                        ?: campuses.firstOrNull { it.label == "泮河校区中央区" } ?: campuses.first()
-                    updateDormElectricityState { it.copy(campuses = campuses, campus = campus, loading = null) }
-                    loadDormBuildings(campus, restoreSelection)
-                }.onFailure { error ->
-                    updateDormElectricityState { it.copy(loading = null, error = error.message ?: "校区信息加载失败") }
-                }
-            }
-        }
-    }
-
-    private fun loadDormBuildings(campus: DormElectricityOption, restoreSelection: Boolean) {
-        val page = dormElectricityOverlay ?: return
-        invalidateDormRequests()
-        val generation = dormElectricityRequestGeneration
-        updateDormElectricityState { current ->
-            clearDormResult(current).copy(
-                campus = campus, building = if (restoreSelection) current.building else null,
-                room = if (restoreSelection) current.room else null,
-                buildings = if (restoreSelection) current.buildings else emptyList(),
-                rooms = if (restoreSelection) current.rooms else emptyList(),
-                equipmentTypes = if (restoreSelection) current.equipmentTypes else emptyList(),
-                equipment = if (restoreSelection) current.equipment else null,
-                loading = DormElectricityLoading.BUILDINGS
-            )
-        }
-        networkExecutor.execute {
-            val result = runCatching { dormElectricityRepository.loadBuildings(campus.code) }
-            runOnUiThread {
-                if (generation != dormElectricityRequestGeneration || dormElectricityOverlay !== page) return@runOnUiThread
-                result.onSuccess { buildings ->
-                    val preferences = dormElectricityPreferences()
-                    val savedBuilding = if (restoreSelection && preferences.getString("campus_label", null) == campus.label)
-                        preferences.getString("building_label", null) else null
-                    val building = buildings.firstOrNull { it.label == savedBuilding }
-                    updateDormElectricityState {
-                        it.copy(buildings = buildings, building = building, loading = null,
-                            room = if (building != null) it.room else null,
-                            rooms = if (building != null) it.rooms else emptyList(),
-                            equipment = if (building != null) it.equipment else null,
-                            equipmentTypes = if (building != null) it.equipmentTypes else emptyList())
-                    }
-                    if (building != null) loadDormRooms(building, restoreSelection)
-                }.onFailure { error ->
-                    updateDormElectricityState { it.copy(loading = null, error = error.message ?: "楼栋信息加载失败") }
-                }
-            }
-        }
-    }
-
-    private fun loadDormRooms(building: DormElectricityOption, restoreSelection: Boolean) {
-        val page = dormElectricityOverlay ?: return
-        val campus = dormElectricityState.campus ?: return
-        invalidateDormRequests()
-        val generation = dormElectricityRequestGeneration
-        updateDormElectricityState { current ->
-            clearDormResult(current).copy(building = building,
-                rooms = if (restoreSelection) current.rooms else emptyList(),
-                room = if (restoreSelection) current.room else null,
-                equipmentTypes = if (restoreSelection) current.equipmentTypes else emptyList(),
-                equipment = if (restoreSelection) current.equipment else null,
-                loading = DormElectricityLoading.ROOMS)
-        }
-        networkExecutor.execute {
-            val result = runCatching { dormElectricityRepository.loadRooms(campus.code, building.code) }
-            runOnUiThread {
-                if (generation != dormElectricityRequestGeneration || dormElectricityOverlay !== page) return@runOnUiThread
-                result.onSuccess { rooms ->
-                    val preferences = dormElectricityPreferences()
-                    val restore = restoreSelection && preferences.getString("building_label", null) == building.label
-                    val savedRoom = if (restore) preferences.getString("room_code", null) else null
-                    val savedLabel = if (restore) preferences.getString("room_label", null) else null
-                    // Older versions used unrelated numeric IDs. Migrate only an unambiguous visible room name.
-                    val room = rooms.firstOrNull { it.code == savedRoom }
-                        ?: rooms.filter { it.label == savedLabel }.singleOrNull()
-                    val types = room?.let { dormElectricityRepository.loadEquipmentTypes(campus.code, building.code, it.code) }.orEmpty()
-                    val equipment = if (preferences.getInt("system_version", 0) == 2)
-                        types.firstOrNull { it.code == preferences.getString("equipment_code", null) } ?: types.singleOrNull()
-                    else types.singleOrNull()
-                    updateDormElectricityState {
-                        it.copy(rooms = rooms, room = room, equipmentTypes = types, equipment = equipment, loading = null)
-                    }
-                }.onFailure { error ->
-                    updateDormElectricityState { it.copy(loading = null, error = error.message ?: "房间信息加载失败") }
-                }
-            }
-        }
-    }
-
-    private fun selectDormCampus(campus: DormElectricityOption) = loadDormBuildings(campus, false)
-    private fun selectDormBuilding(building: DormElectricityOption) = loadDormRooms(building, false)
-
-    private fun selectDormRoom(room: DormElectricityOption) {
-        val campus = dormElectricityState.campus ?: return
-        val building = dormElectricityState.building ?: return
-        invalidateDormRequests()
-        val types = dormElectricityRepository.loadEquipmentTypes(campus.code, building.code, room.code)
-        updateDormElectricityState {
-            clearDormResult(it).copy(room = room, equipmentTypes = types, equipment = types.singleOrNull(), loading = null)
-        }
-    }
-
-    private fun selectDormEquipment(equipment: DormElectricityOption) {
-        invalidateDormRequests()
-        updateDormElectricityState { clearDormResult(it).copy(equipment = equipment, loading = null) }
-    }
-
-    private fun selectedDormMeter(): DormMeter? {
-        val state = dormElectricityState
-        return runCatching {
-            dormElectricityRepository.resolve(state.campus ?: return null, state.building ?: return null,
-                state.room ?: return null, state.equipment ?: return null)
-        }.getOrNull()
-    }
-
-    private fun rememberCurrentDormSelection() {
-        val state = dormElectricityState
-        persistDormSelection(state.campus ?: return, state.building ?: return, state.room ?: return, state.equipment ?: return)
-    }
-
-    private fun queryDormElectricity() {
-        val page = dormElectricityOverlay ?: return
-        val meter = selectedDormMeter() ?: run {
-            updateDormElectricityState { it.copy(error = "请先选择校区、楼栋、房间和线路") }
-            return
-        }
-        rememberCurrentDormSelection()
-        val generation = ++dormElectricityRequestGeneration
-        updateDormElectricityState { it.copy(loading = DormElectricityLoading.QUERY, error = null) }
-        networkExecutor.execute {
-            val result = runCatching { dormElectricityRepository.query(meter) }
-            runOnUiThread {
-                if (generation != dormElectricityRequestGeneration || dormElectricityOverlay !== page) return@runOnUiThread
-                result.onSuccess { reading ->
-                    val lastQuery = dormQueryHistory.record(meter, reading, System.currentTimeMillis())
-                    updateDormElectricityState { it.copy(reading = reading, lastQuery = lastQuery, loading = null, error = null) }
-                }.onFailure { error ->
-                    updateDormElectricityState { it.copy(reading = null, loading = null, error = error.message ?: "剩余电量查询失败") }
-                }
-            }
-        }
-    }
-
-    /**
-     * Loaded when the daily list is opened. Reopening the same meter reuses the loaded window;
-     * changing room or line clears it through [clearDormResult].
-     */
-    private fun loadDormDailyPower() {
-        val page = dormElectricityOverlay ?: return
-        val meter = selectedDormMeter() ?: run {
-            updateDormElectricityState { it.copy(dailyPowerError = "请先选择校区、楼栋、房间和线路") }
-            return
-        }
-        if (dormElectricityState.loading == DormElectricityLoading.DAILY) return
-        if (dormElectricityState.dailyPower != null && dormElectricityState.dailyPowerError == null) return
-        val generation = ++dormElectricityRequestGeneration
-        updateDormElectricityState { it.copy(loading = DormElectricityLoading.DAILY, dailyPowerError = null) }
-        networkExecutor.execute {
-            val result = runCatching { dormElectricityRepository.queryDailyPower(meter) }
-            runOnUiThread {
-                if (generation != dormElectricityRequestGeneration || dormElectricityOverlay !== page ||
-                    selectedDormMeter() != meter) return@runOnUiThread
-                result.onSuccess { daily ->
-                    updateDormElectricityState {
-                        it.copy(dailyPower = daily, dailyPowerError = null, loading = null)
-                    }
-                }.onFailure { error ->
-                    updateDormElectricityState {
-                        it.copy(loading = null, dailyPowerError = error.message ?: "每日用电查询失败")
-                    }
-                }
-            }
-        }
-    }
-
-    private fun loadDormRechargeHistory(reset: Boolean) {
-        val page = dormElectricityOverlay ?: return
-        val meter = selectedDormMeter() ?: run {
-            updateDormElectricityState { it.copy(historyError = "请先选择宿舍和线路", historyLoading = false) }
-            return
-        }
-        if (dormElectricityState.historyLoading || (!reset && !dormElectricityState.historyHasMore)) return
-        val targetPage = if (reset) 1 else dormHistoryPage + 1
-        val generation = ++dormHistoryRequestGeneration
-        updateDormElectricityState { it.copy(historyLoading = true, historyError = null) }
-        networkExecutor.execute {
-            val result = runCatching {
-                dormElectricityRepository.loadHistory(meter, targetPage, paidOnly = true).also { history ->
-                    history.entries.firstOrNull { dormRechargeAnnotations.canCapture(it, meter) }?.let { entry ->
-                        // A missing meter refresh must not prevent reading the school's order history.
-                        runCatching {
-                            dormRechargeAnnotations.recordAfter(entry, meter, dormElectricityRepository.query(meter))
-                        }
-                    }
-                }
-            }
-            runOnUiThread {
-                if (generation != dormHistoryRequestGeneration || dormElectricityOverlay !== page || selectedDormMeter() != meter) return@runOnUiThread
-                result.onSuccess { history ->
-                    dormHistoryPage = targetPage
-                    updateDormElectricityState {
-                        it.copy(rechargeHistory = dormRechargeAnnotations.visible(
-                            mergeDormRechargeHistory(it.rechargeHistory, history.entries)),
-                            historyLoading = false, historyError = null, historyHasMore = history.hasMore)
-                    }
-                }.onFailure { error ->
-                    updateDormElectricityState { it.copy(historyLoading = false, historyError = error.message ?: "充值记录加载失败") }
-                }
-            }
-        }
-    }
-
-    private fun deleteDormRechargeHistory(entry: DormRechargeHistoryEntry) {
-        dormRechargeAnnotations.hide(entry.orderId)
-        updateDormElectricityState { it.copy(rechargeHistory = dormRechargeAnnotations.visible(it.rechargeHistory)) }
-    }
-
-    /** Explicit synchronization restores all paid orders; failed attempts retain the list and hidden marks. */
-    private fun syncDormRechargeHistory() {
-        val page = dormElectricityOverlay ?: return
-        val meter = selectedDormMeter() ?: return
-        if (dormElectricityState.historyLoading) return
-        val generation = ++dormHistoryRequestGeneration
-        stopDormHistoryPolling()
-        updateDormElectricityState { it.copy(historyLoading = true, historyError = null) }
-        networkExecutor.execute {
-            val result = runCatching {
-                dormElectricityRepository.syncPaidHistory(meter) { generation != dormHistoryRequestGeneration }
-            }
-            runOnUiThread {
-                if (generation != dormHistoryRequestGeneration || dormElectricityOverlay !== page || selectedDormMeter() != meter) return@runOnUiThread
-                result.onSuccess { records ->
-                    updateDormElectricityState { it.copy(historyLoading = false, historyError = null, historyHasMore = false,
-                        rechargeHistory = dormRechargeAnnotations.restorePaid(records)) }
-                }.onFailure { error ->
-                    updateDormElectricityState { it.copy(historyLoading = false, historyError = error.message ?: "同步失败，请稍后重试") }
-                }
-                scheduleDormHistoryPoll()
-            }
-        }
-    }
-
-    private fun setDormHistoryVisible(visible: Boolean) {
-        dormHistoryVisible = visible
-        stopDormHistoryPolling()
-        if (visible) {
-            dormRechargeVerificationRunnable?.let(window.decorView::removeCallbacks)
-            dormRechargeVerificationRunnable = null
-            scheduleDormHistoryPoll()
-        } else if (dormPageResumed) scheduleDormRechargeVerification()
-    }
-
-    private fun stopDormHistoryPolling() {
-        dormHistoryPollGeneration++
-        dormHistoryPollRunnable?.let(window.decorView::removeCallbacks)
-        dormHistoryPollRunnable = null
-        // An in-flight HTTP request keeps its single-flight flag until its callback completes.
-    }
-
-    private fun scheduleDormHistoryPoll() {
-        dormHistoryPollRunnable?.let(window.decorView::removeCallbacks)
-        dormHistoryPollRunnable = null
-        if (!dormHistoryVisible || !dormPageResumed || dormElectricityOverlay == null) return
-        dormHistoryPollRunnable = Runnable {
-            dormHistoryPollRunnable = null
-            pollDormHistorySilently()
-        }.also { window.decorView.postDelayed(it, 500L) }
-    }
-
-    private fun pollDormHistorySilently() {
-        val page = dormElectricityOverlay ?: return
-        if (!dormHistoryVisible || !dormPageResumed) return
-        val meter = selectedDormMeter() ?: return
-        if (dormHistoryPollRunning || dormElectricityState.historyLoading || dormRechargeVerificationRunning ||
-            dormElectricityState.loading != null) {
-            scheduleDormHistoryPoll()
-            return
-        }
-        val tracked = dormElectricityState.rechargeHistory.filter {
-            !it.credited || (it.beforePaidKwh != null && it.rechargedKwh == null && dormRechargeAnnotations.canCapture(it, meter))
-        }.map { it.orderId } + listOfNotNull(pendingDormPayment?.takeIf {
-            it.meter == meter && dormElectricityState.rechargeQr == null
-        }?.payment?.orderId?.takeIf { it.isNotBlank() })
-        val pollTargets = dormHistoryPollTargets
-        val pendingOrderId = pendingDormPayment?.takeIf { it.meter == meter && dormElectricityState.rechargeQr == null }?.payment?.orderId
-        val generation = dormHistoryPollGeneration
-        val historyGeneration = dormHistoryRequestGeneration
-        dormHistoryPollRunning = true
-        networkExecutor.execute {
-            val result = runCatching {
-                check(generation == dormHistoryPollGeneration)
-                val latest = dormElectricityRepository.loadHistory(meter, paidOnly = true).entries
-                check(generation == dormHistoryPollGeneration)
-                // Every tick refreshes the latest page; only older unfinished orders need an extra request.
-                val latestIds = latest.mapTo(hashSetOf()) { it.orderId }
-                val olderId = pollTargets.next(tracked.distinct().filterNot { it in latestIds })
-                val entries = if (olderId == null) latest else mergeDormRechargeHistory(latest,
-                    dormElectricityRepository.loadHistory(meter, orderId = olderId, paidOnly = true).entries)
-                check(generation == dormHistoryPollGeneration)
-                val credited = entries.firstOrNull {
-                    it.credited && it.line == meter.line &&
-                        (it.orderId == pendingOrderId || dormRechargeAnnotations.canCapture(it, meter))
-                }
-                val reading = credited?.let { entry ->
-                    runCatching { dormElectricityRepository.query(meter).also {
-                        dormRechargeAnnotations.recordAfter(entry, meter, it)
-                    } }.getOrNull()
-                }
-                entries to reading
-            }
-            runOnUiThread {
-                dormHistoryPollRunning = false
-                if (generation == dormHistoryPollGeneration && historyGeneration == dormHistoryRequestGeneration &&
-                    dormElectricityOverlay === page && selectedDormMeter() == meter && dormPageResumed && dormHistoryVisible) {
-                    result.onSuccess { (entries, reading) ->
-                        updateDormElectricityState { it.copy(
-                            rechargeHistory = dormRechargeAnnotations.visible(mergeDormRechargeHistory(it.rechargeHistory, entries)),
-                            reading = reading ?: it.reading) }
-                        pendingDormPayment?.let { pending ->
-                            if (entries.any { it.orderId == pending.payment.orderId && it.credited &&
-                                !dormRechargeAnnotations.canCapture(it, meter) }) pendingDormPayment = null
-                        }
-                    }
-                    // Poll failures are silent: retain the last successful state, with no toast/spinner.
-                }
-                scheduleDormHistoryPoll()
-            }
-        }
-    }
-
-    private fun rechargeDormElectricity(amount: Double) {
-        val page = dormElectricityOverlay ?: return
-        if (dormElectricityState.loading != null) return
-        val meter = selectedDormMeter() ?: return
-        val lineLabel = dormElectricityState.equipment?.label ?: return
-        rememberCurrentDormSelection()
-        cancelDormRechargeQr()
-        val generation = ++dormElectricityRequestGeneration
-        updateDormElectricityState { it.copy(loading = DormElectricityLoading.RECHARGE, rechargeQr = null, rechargeError = null) }
-        networkExecutor.execute {
-            val result = runCatching {
-                // Fresh paid balance immediately before creating this order, not the cached total balance.
-                val before = dormElectricityRepository.query(meter)
-                val capturedAt = System.currentTimeMillis()
-                Triple(dormElectricityRepository.createRechargePayment(meter, lineLabel, amount), before, capturedAt)
-            }
-            runOnUiThread {
-                if (generation != dormElectricityRequestGeneration || dormElectricityOverlay !== page) return@runOnUiThread
-                result.onSuccess { (payment, before, capturedAt) ->
-                    pendingDormPayment = DormPendingPayment(payment, meter)
-                    dormPaymentQrResolver.resolve(payment) resolve@{ qrResult ->
-                        if (generation != dormElectricityRequestGeneration || dormElectricityOverlay !== page) return@resolve
-                        qrResult.onSuccess { qr ->
-                            dormRechargeAnnotations.rememberBefore(qr.orderId, meter, before, capturedAt)
-                            pendingDormPayment = DormPendingPayment(payment.copy(orderId = qr.orderId), meter)
-                            updateDormElectricityState { it.copy(loading = null, rechargeQr = qr, rechargeError = null) }
-                        }.onFailure { error ->
-                            pendingDormPayment = null
-                            updateDormElectricityState { it.copy(loading = null, rechargeQr = null, rechargeError = error.message ?: "充值二维码生成失败") }
-                        }
-                    }
-                }.onFailure { error ->
-                    updateDormElectricityState {
-                        it.copy(loading = null, rechargeQr = null,
-                            rechargeError = "未能获取充值订单：${error.message ?: "连接失败"}。请先在充值记录中核对，避免重复下单。")
-                    }
-                }
-            }
-        }
-    }
-
-    private fun cancelDormRechargeQr() {
-        dormElectricityRequestGeneration++
-        dormRechargeVerificationGeneration++
-        dormRechargeVerificationRunnable?.let(window.decorView::removeCallbacks)
-        dormRechargeVerificationRunnable = null
-        dormRechargeVerificationRunning = false
-        pendingDormPayment = null
-        dormPaymentQrResolver.cancel()
-        updateDormElectricityState { it.copy(loading = null, rechargeQr = null, rechargeError = null) }
-    }
-
-    private fun completeDormRechargeQr() {
-        updateDormElectricityState { it.copy(loading = null, rechargeQr = null, rechargeError = null) }
-        loadDormRechargeHistory(reset = true)
-        scheduleDormRechargeVerification(delayMillis = 1_200L)
-    }
-
-    /** Confirm this exact server order; a tap on 完成 or a balance increase is not proof of payment. */
-    private fun scheduleDormRechargeVerification(delayMillis: Long = 0L, attemptsRemaining: Int = 30) {
-        if (!dormPageResumed || dormHistoryVisible || attemptsRemaining <= 0 || dormElectricityOverlay == null || pendingDormPayment == null) return
-        dormRechargeVerificationRunnable?.let(window.decorView::removeCallbacks)
-        val generation = dormRechargeVerificationGeneration
-        val task = Runnable {
-            dormRechargeVerificationRunnable = null
-            if (generation == dormRechargeVerificationGeneration) verifyPendingDormRecharge(attemptsRemaining)
-        }
-        dormRechargeVerificationRunnable = task
-        window.decorView.postDelayed(task, delayMillis)
-    }
-
-    private fun verifyPendingDormRecharge(attemptsRemaining: Int) {
-        if (!dormPageResumed || dormHistoryVisible) return
-        val page = dormElectricityOverlay ?: return
-        val pending = pendingDormPayment ?: return
-        if (pending.payment.orderId.isBlank() || selectedDormMeter() != pending.meter) return
-        if (dormRechargeVerificationRunning || dormHistoryPollRunning || dormElectricityState.historyLoading) {
-            scheduleDormRechargeVerification(1_000L, attemptsRemaining)
-            return
-        }
-        val generation = dormRechargeVerificationGeneration
-        dormRechargeVerificationRunning = true
-        networkExecutor.execute {
-            val result = runCatching {
-                val entry = dormElectricityRepository.loadHistory(pending.meter, orderId = pending.payment.orderId)
-                    .entries.firstOrNull { it.orderId == pending.payment.orderId && it.line == pending.meter.line }
-                val reading = if (entry?.credited == true) dormElectricityRepository.query(pending.meter) else null
-                if (entry != null && reading != null) dormRechargeAnnotations.recordAfter(entry, pending.meter, reading)
-                entry to reading
-            }
-            runOnUiThread {
-                if (generation != dormRechargeVerificationGeneration || dormElectricityOverlay !== page || pendingDormPayment != pending) return@runOnUiThread
-                dormRechargeVerificationRunning = false
-                val (entry, reading) = result.getOrNull() ?: (null to null)
-                if (entry != null) {
-                    updateDormElectricityState { state ->
-                        state.copy(rechargeHistory = dormRechargeAnnotations.visible(
-                            (state.rechargeHistory.filterNot { it.orderId == entry.orderId } + entry)
-                                .sortedByDescending { it.createdAt }),
-                            reading = reading ?: state.reading)
-                    }
-                }
-                if (reading != null && entry != null && !dormRechargeAnnotations.canCapture(entry, pending.meter)) pendingDormPayment = null
-                else if (attemptsRemaining > 1) scheduleDormRechargeVerification(10_000L, attemptsRemaining - 1)
-            }
-        }
-    }
-
-    private fun saveDormRechargeQrToGallery() {
-        val imageBytes = dormElectricityState.rechargeQr?.imageBytes?.copyOf() ?: return
-        if (
-            Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE) !=
-            PackageManager.PERMISSION_GRANTED
-        ) {
-            requestPermissions(
-                arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE),
-                DORM_QR_SAVE_PERMISSION_REQUEST
-            )
-            return
-        }
-        networkExecutor.execute {
-            val result = runCatching { writeDormRechargeQrToGallery(imageBytes) }
-            runOnUiThread {
-                result.onSuccess {
-                    showLiquidToast(
-                        message = "支付码已保存到相册",
-                        visual = LiquidToastVisual.SUCCESS,
-                        durationMillis = 3_200L
-                    )
-                }.onFailure {
-                    showLiquidToast(
-                        message = "支付码保存失败",
-                        visual = LiquidToastVisual.ERROR,
-                        durationMillis = 2_600L
-                    )
-                }
-            }
-        }
-    }
-
-    private fun writeDormRechargeQrToGallery(imageBytes: ByteArray) {
-        val timestamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.CHINA)
-            .format(Calendar.getInstance().time)
-        val displayName = "WeSDAU-电费支付码-$timestamp.png"
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val values = ContentValues().apply {
-                put(MediaStore.Images.Media.DISPLAY_NAME, displayName)
-                put(MediaStore.Images.Media.MIME_TYPE, "image/png")
-                put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/WeSDAU")
-                put(MediaStore.Images.Media.IS_PENDING, 1)
-            }
-            val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
-                ?: error("无法创建支付码图片")
-            try {
-                contentResolver.openOutputStream(uri)?.use { output -> output.write(imageBytes) }
-                    ?: error("无法写入支付码图片")
-                contentResolver.update(
-                    uri,
-                    ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) },
-                    null,
-                    null
-                )
-            } catch (error: Exception) {
-                contentResolver.delete(uri, null, null)
-                throw error
-            }
-        } else {
-            val directory = File(
-                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES),
-                "WeSDAU"
-            ).apply { check(exists() || mkdirs()) { "无法创建相册目录" } }
-            val file = File(directory, displayName)
-            file.outputStream().use { it.write(imageBytes) }
-            MediaScannerConnection.scanFile(
-                this,
-                arrayOf(file.absolutePath),
-                arrayOf("image/png"),
-                null
-            )
-        }
-    }
-
-    private fun persistDormSelection(
-        campus: DormElectricityOption,
-        building: DormElectricityOption,
-        room: DormElectricityOption,
-        equipment: DormElectricityOption
-    ) {
-        dormElectricityPreferences().edit()
-            .putInt("system_version", 2)
-            .putString("campus_code", campus.code)
-            .putString("campus_label", campus.label)
-            .putString("building_code", building.code)
-            .putString("building_label", building.label)
-            .putString("room_code", room.code)
-            .putString("room_label", room.label)
-            .putString("equipment_code", equipment.code)
-            .putString("equipment_label", equipment.label)
-            .apply()
-    }
-
-    private fun inferDormCampusFromSchedule(): String {
-        var central = 0
-        var southeast = 0
-        var northwest = 0
-        loadCourseCache().forEach { course ->
-            val room = course.room.trim().removePrefix("@").uppercase()
-            when {
-                room.startsWith("19#") -> southeast++
-                room.startsWith("22#") || room.startsWith("21#") -> northwest++
-                room.firstOrNull() in setOf('N', 'W', 'S', 'E') -> central++
-            }
-        }
-        val best = maxOf(central, southeast, northwest)
-        return when {
-            best <= 0 -> "岱宗校区"
-            central == best -> "泮河校区中央区"
-            southeast == best -> "泮河校区东南区"
-            else -> "泮河校区西北区"
-        }
-    }
-
 
     /**
      * Re-reads the current term from the portal.
@@ -5018,9 +4499,11 @@ class MainActivity : ComponentActivity() {
         val menuY = (anchorBoundsInWindow.bottom - hostLocation[1] + dp(4)).coerceAtLeast(dp(12))
 
         actionMenuCapturePending = true
+        scheduleHeader?.setMoreMenuOpen(true)
         captureUpdateBackdrop { pageSnapshot ->
             actionMenuCapturePending = false
             if (isFinishing || isDestroyed || actionMenuOverlay != null) {
+                if (actionMenuOverlay == null) scheduleHeader?.setMoreMenuOpen(false)
                 pageSnapshot?.takeUnless(Bitmap::isRecycled)?.recycle()
                 return@captureUpdateBackdrop
             }
@@ -5034,15 +4517,19 @@ class MainActivity : ComponentActivity() {
                         isUpdateAction = true,
                         dividerAfter = true,
                         onClick = {
-                            menu.setUpdateStatus("正在检查更新…", true)
-                            networkExecutor.execute {
-                                val update = runCatching { readRemoteUpdate() }.getOrNull()
-                                runOnUiThread {
-                                    when {
-                                        update == null -> menu.setUpdateStatus("检查失败，请稍后重试", false)
-                                        update.code <= currentVersionCode ->
-                                            menu.setUpdateStatus("已是最新版本 $appDisplayVersion", false)
-                                        else -> hideActionMenu { showUpdateDialog(update) }
+                            if (PocketBaseTelemetry.isUncloudMode(this@MainActivity)) {
+                                menu.setUpdateStatus("当前处于 Uncloud 模式，已禁用云端更新", false)
+                            } else {
+                                menu.setUpdateStatus("正在检查更新…", true)
+                                networkExecutor.execute {
+                                    val update = runCatching { readRemoteUpdate() }.getOrNull()
+                                    runOnUiThread {
+                                        when {
+                                            update == null -> menu.setUpdateStatus("检查失败，请稍后重试", false)
+                                            update.code <= currentVersionCode ->
+                                                menu.setUpdateStatus("已是最新版本 $appDisplayVersion", false)
+                                            else -> hideActionMenu { showUpdateDialog(update) }
+                                        }
                                     }
                                 }
                             }
@@ -5175,9 +4662,11 @@ class MainActivity : ComponentActivity() {
     private fun hideActionMenu(afterDismiss: (() -> Unit)? = null) {
         val overlay = actionMenuOverlay
         if (overlay == null) {
+            scheduleHeader?.setMoreMenuOpen(false)
             afterDismiss?.invoke()
             return
         }
+        scheduleHeader?.setMoreMenuOpen(false)
         overlay.collapse {
             if (actionMenuOverlay === overlay) actionMenuOverlay = null
             pageHost.removeView(overlay)
@@ -5423,71 +4912,44 @@ class MainActivity : ComponentActivity() {
         }.start()
     }
 
-    private fun showGradeExamPage() {
-        if (gradeExamOverlay != null) return
-        lateinit var page: LiquidGradeExamPageView
-        page = LiquidGradeExamPageView(
-            context = this,
-            pageBackgroundBitmap = currentPageBackgroundBitmap,
-            pageBackgroundScrim = customBackgroundScrimColor(),
-            textPalette = scheduleTextPalette,
-            onBack = { hideGradeExamPage() },
-            onRefresh = { loadGradeExams(page, forceRefresh = true) }
-        )
-        gradeExamOverlay = page
-        pageHost.addView(page, matchParentParams())
-        page.alpha = 0f
-        page.animate().alpha(1f).setDuration(220L).start()
-        loadGradeExams(page, forceRefresh = false)
-    }
-
-    private fun loadGradeExams(page: LiquidGradeExamPageView, forceRefresh: Boolean) {
+    private fun loadEmbeddedGradeExams(forceRefresh: Boolean) {
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         val account = prefs.getString(KEY_ACCOUNT, "").orEmpty().trim()
         val password = prefs.getString(KEY_PASSWORD, "").orEmpty()
         if (!forceRefresh && gradeExamCacheOwner == account) {
             gradeExamCache?.let {
-                page.showResult(it)
+                gradeExamUiState.value = GradeExamUiState.Content(it)
                 return
             }
         }
         if (account.isBlank() || password.isBlank()) {
-            page.showError("登录信息不完整，请重新登录后查询")
+            gradeExamUiState.value = GradeExamUiState.Error("登录信息不完整，请重新登录后查询")
             return
         }
         if (account == "114514") {
-            page.showError("演示账号暂不提供等级考试数据")
+            gradeExamUiState.value = GradeExamUiState.Error("演示账号暂不提供等级考试数据")
             return
         }
 
-        page.showLoading()
+        gradeExamUiState.value = GradeExamUiState.Loading
         val generation = ++gradeExamRequestGeneration
         networkExecutor.execute {
             val result = runCatching { SdauCourseRepository().queryGradeExams(account, password) }
             runOnUiThread {
-                if (generation != gradeExamRequestGeneration || gradeExamOverlay !== page) {
+                if (generation != gradeExamRequestGeneration) {
                     return@runOnUiThread
                 }
                 result.onSuccess {
                     gradeExamCacheOwner = account
                     gradeExamCache = it
-                    page.showResult(it)
+                    gradeExamUiState.value = GradeExamUiState.Content(it)
                 }.onFailure {
-                    page.showError(it.message?.take(180) ?: "等级考试查询失败，请稍后重试")
+                    gradeExamUiState.value = GradeExamUiState.Error(
+                        it.message?.take(180) ?: "等级考试查询失败，请稍后重试"
+                    )
                 }
             }
         }
-    }
-
-    private fun hideGradeExamPage() {
-        val overlay = gradeExamOverlay ?: return
-        gradeExamOverlay = null
-        gradeExamRequestGeneration++
-        overlay.animate()
-            .alpha(0f)
-            .setDuration(180L)
-            .withEndAction { pageHost.removeView(overlay) }
-            .start()
     }
 
     private fun showAppearanceDialog() {
@@ -5504,9 +4966,10 @@ class MainActivity : ComponentActivity() {
                 pageSnapshot = pageSnapshot,
                 initialMode = CampusThemeController.mode,
                 initialSystemDark = CampusThemeController.isSystemDark(this),
-                onApply = { mode ->
+                initialUiStyle = CampusThemeController.uiStyle,
+                onApply = { mode, uiStyle ->
                     hideAppearanceDialog {
-                        applyThemeMode(mode)
+                        pageHost.post { applyAppearance(mode, uiStyle) }
                     }
                 },
                 onDismiss = { hideAppearanceDialog() }
@@ -5534,9 +4997,13 @@ class MainActivity : ComponentActivity() {
         }.start()
     }
 
-    private fun applyThemeMode(mode: CampusThemeMode) {
-        if (CampusThemeController.mode == mode) return
+    private fun applyAppearance(mode: CampusThemeMode, uiStyle: CampusUiStyle) {
+        if (
+            CampusThemeController.mode == mode &&
+            CampusThemeController.uiStyle == uiStyle
+        ) return
         CampusThemeController.setMode(this, mode)
+        CampusThemeController.setUiStyle(this, uiStyle)
         rebuildCurrentPageForTheme()
     }
 
@@ -5550,7 +5017,7 @@ class MainActivity : ComponentActivity() {
         }
 
         setSystemBars(Color.TRANSPARENT)
-        window.navigationBarColor = activeThemeColors.gradient.last()
+        window.navigationBarColor = activeThemeColors.navigationBar
         WindowCompat.setDecorFitsSystemWindows(window, false)
         if (viewingPublicSchedule && publicScheduleCourses.isNotEmpty()) {
             publicScheduleCourses = recolorCourses(
@@ -5586,6 +5053,9 @@ class MainActivity : ComponentActivity() {
             .getFloat(KEY_CUSTOM_BACKGROUND_CLARITY, DEFAULT_BACKGROUND_CLARITY)
             .coerceIn(MIN_BACKGROUND_CLARITY, 1f)
         val alpha = ((1f - clarity) * 255f).roundToInt()
+        if (CampusThemeController.isMaterialDesign) {
+            return ColorUtils.setAlphaComponent(activeThemeColors.pageBackground, alpha)
+        }
         return if (activeThemeColors.isDark) {
             Color.argb(alpha, 12, 12, 13)
         } else {
@@ -5605,35 +5075,51 @@ class MainActivity : ComponentActivity() {
                 secondary = activeThemeColors.secondaryText,
                 halo = Color.TRANSPARENT,
                 adaptive = false,
-                usesDarkForeground = !activeThemeColors.isDark
+                usesDarkForeground = !activeThemeColors.isDark,
+                highContrast = false
             )
         }
 
-        val darkPrimary = Color.rgb(24, 25, 28)
-        val darkSecondary = Color.rgb(47, 49, 54)
-        val lightPrimary = Color.rgb(248, 248, 249)
-        val lightSecondary = Color.rgb(230, 230, 234)
-        var darkContrastTotal = 0.0
-        var lightContrastTotal = 0.0
+        val softDarkPrimary = Color.rgb(22, 24, 28)       // #16181C 深炭黑
+        val softDarkSecondary = Color.rgb(59, 63, 71)     // #3B3F47 清晰深灰
+        val strongDarkPrimary = Color.rgb(9, 10, 12)      // #090A0C 纯黑高对比
+        val strongDarkSecondary = Color.rgb(30, 32, 38)   // #1E2026 深墨灰
+
+        val softLightPrimary = Color.rgb(244, 246, 250)   // #F4F6FA 柔雾白
+        val softLightSecondary = Color.rgb(212, 217, 226) // #D4D9E2 清晰浅灰
+        val strongLightPrimary = Color.rgb(255, 255, 255) // #FFFFFF 纯白高对比
+        val strongLightSecondary = Color.rgb(238, 241, 246) // #EEF1F6 高亮浅白灰
+
         val columns = 24
         val rows = 36
-        val darkContrastSamples = DoubleArray(columns * rows)
-        val lightContrastSamples = DoubleArray(columns * rows)
-        var sampleIndex = 0
+        val sampleCount = columns * rows
+        val darkSamples = ArrayList<Pair<Double, Double>>(sampleCount)
+        val lightSamples = ArrayList<Pair<Double, Double>>(sampleCount)
+        val luminanceValues = DoubleArray(sampleCount)
+        val luminanceWeights = DoubleArray(sampleCount)
+        var weightTotal = 0.0
+        var darkWeightedTotal = 0.0
+        var lightWeightedTotal = 0.0
+        var luminanceWeightedTotal = 0.0
+        var idx = 0
+
         val cropLeft = crop?.left?.coerceIn(0f, 1f) ?: 0f
         val cropTop = crop?.top?.coerceIn(0f, 1f) ?: 0f
         val cropRight = crop?.right?.coerceIn(cropLeft + 0.0001f, 1f) ?: 1f
         val cropBottom = crop?.bottom?.coerceIn(cropTop + 0.0001f, 1f) ?: 1f
+        val gradientColors = activeThemeColors.gradient
+
         for (row in 0 until rows) {
-            val yRatio = cropTop + (row + 0.5f) / rows * (cropBottom - cropTop)
+            val screenYRatio = (row + 0.5f) / rows
+            val yRatio = cropTop + screenYRatio * (cropBottom - cropTop)
             val y = (yRatio * background.height)
                 .roundToInt().coerceIn(0, background.height - 1)
-            val gradientColors = activeThemeColors.gradient
             val gradientColor = gradientColors[
                 (row * gradientColors.size / rows).coerceIn(gradientColors.indices)
             ]
             for (column in 0 until columns) {
-                val xRatio = cropLeft + (column + 0.5f) / columns * (cropRight - cropLeft)
+                val screenXRatio = (column + 0.5f) / columns
+                val xRatio = cropLeft + screenXRatio * (cropRight - cropLeft)
                 val x = (xRatio * background.width)
                     .roundToInt().coerceIn(0, background.width - 1)
                 val wallpaperColor = ColorUtils.compositeColors(
@@ -5641,29 +5127,64 @@ class MainActivity : ComponentActivity() {
                     gradientColor
                 )
                 val finalColor = ColorUtils.compositeColors(scrimColor, wallpaperColor)
+
+                // 重点聚焦课表页真实裸露文字所在区域：顶部日期周数、星期表头与左侧时间轴
+                val areaWeight = when {
+                    screenYRatio in 0.02f..0.14f && screenXRatio in 0.04f..0.65f -> 3.0
+                    screenYRatio in 0.13f..0.21f && screenXRatio in 0.02f..0.98f -> 2.2
+                    screenYRatio in 0.20f..0.90f && screenXRatio in 0.01f..0.14f -> 2.8
+                    else -> 0.4
+                }
+
                 val darkContrast =
-                    ColorUtils.calculateContrast(darkPrimary, finalColor) * 0.62 +
-                        ColorUtils.calculateContrast(darkSecondary, finalColor) * 0.38
+                    ColorUtils.calculateContrast(softDarkPrimary, finalColor) * 0.62 +
+                        ColorUtils.calculateContrast(softDarkSecondary, finalColor) * 0.38
                 val lightContrast =
-                    ColorUtils.calculateContrast(lightPrimary, finalColor) * 0.62 +
-                        ColorUtils.calculateContrast(lightSecondary, finalColor) * 0.38
-                darkContrastSamples[sampleIndex] = darkContrast
-                lightContrastSamples[sampleIndex] = lightContrast
-                darkContrastTotal += darkContrast
-                lightContrastTotal += lightContrast
-                sampleIndex++
+                    ColorUtils.calculateContrast(softLightPrimary, finalColor) * 0.62 +
+                        ColorUtils.calculateContrast(softLightSecondary, finalColor) * 0.38
+                val lum = ColorUtils.calculateLuminance(finalColor)
+
+                darkSamples.add(darkContrast to areaWeight)
+                lightSamples.add(lightContrast to areaWeight)
+                luminanceValues[idx] = lum
+                luminanceWeights[idx] = areaWeight
+                darkWeightedTotal += darkContrast * areaWeight
+                lightWeightedTotal += lightContrast * areaWeight
+                luminanceWeightedTotal += lum * areaWeight
+                weightTotal += areaWeight
+                idx++
             }
         }
-        darkContrastSamples.sort()
-        lightContrastSamples.sort()
-        val lowContrastIndex = ((sampleIndex - 1) * 0.20f).roundToInt().coerceAtLeast(0)
-        val darkAverage = darkContrastTotal / sampleIndex.coerceAtLeast(1)
-        val lightAverage = lightContrastTotal / sampleIndex.coerceAtLeast(1)
-        val darkScore = darkContrastSamples[lowContrastIndex] * 0.64 + darkAverage * 0.36
-        // 深色模式的自定义壁纸优先使用浅色前景；只有壁纸整体足够明亮、
-        // 深色文字的低分位对比度明显更好时才切回深色前景。
-        val lightScore = lightContrastSamples[lowContrastIndex] * 0.64 +
-            lightAverage * 0.36 + if (activeThemeColors.isDark) 0.32 else 0.0
+
+        fun weightedPercentile(samples: List<Pair<Double, Double>>, ratio: Double): Double {
+            val sorted = samples.sortedBy { it.first }
+            val targetWeight = weightTotal * ratio
+            var acc = 0.0
+            for ((value, w) in sorted) {
+                acc += w
+                if (acc >= targetWeight) return value
+            }
+            return sorted.lastOrNull()?.first ?: 4.5
+        }
+
+        val safeWeight = weightTotal.coerceAtLeast(1.0)
+        val darkP15 = weightedPercentile(darkSamples, 0.15)
+        val lightP15 = weightedPercentile(lightSamples, 0.15)
+        val darkAverage = darkWeightedTotal / safeWeight
+        val lightAverage = lightWeightedTotal / safeWeight
+
+        val meanLum = luminanceWeightedTotal / safeWeight
+        var lumVariance = 0.0
+        for (i in 0 until idx) {
+            val diff = luminanceValues[i] - meanLum
+            lumVariance += diff * diff * luminanceWeights[i]
+        }
+        val lumStdDev = kotlin.math.sqrt(lumVariance / safeWeight)
+
+        val darkScore = darkP15 * 0.65 + darkAverage * 0.35
+        // 深色主题仅在背景偏暗接近均衡时轻量倾向浅字；若重点文字区确实偏亮，仍毫不犹豫选黑/深灰字保证清晰
+        val lightScore = lightP15 * 0.65 +
+            lightAverage * 0.35 + if (activeThemeColors.isDark) 0.25 else 0.0
         val contrastDelta = (darkScore - lightScore) /
             (kotlin.math.abs(darkScore) + kotlin.math.abs(lightScore)).coerceAtLeast(1.0)
         val useDarkForeground = when (previousUsesDarkForeground) {
@@ -5671,21 +5192,27 @@ class MainActivity : ComponentActivity() {
             false -> contrastDelta > 0.025
             null -> contrastDelta >= 0.0
         }
+
+        val winnerP15 = if (useDarkForeground) darkP15 else lightP15
+        val highContrast = winnerP15 < 6.0 || lumStdDev > 0.16
+
         return if (useDarkForeground) {
             ScheduleTextPalette(
-                primary = darkPrimary,
-                secondary = darkSecondary,
-                halo = Color.argb(184, 255, 255, 255),
+                primary = if (highContrast) strongDarkPrimary else softDarkPrimary,
+                secondary = if (highContrast) strongDarkSecondary else softDarkSecondary,
+                halo = Color.argb(if (highContrast) 215 else 170, 255, 255, 255),
                 adaptive = true,
-                usesDarkForeground = true
+                usesDarkForeground = true,
+                highContrast = highContrast
             )
         } else {
             ScheduleTextPalette(
-                primary = lightPrimary,
-                secondary = lightSecondary,
-                halo = Color.argb(172, 0, 0, 0),
+                primary = if (highContrast) strongLightPrimary else softLightPrimary,
+                secondary = if (highContrast) strongLightSecondary else softLightSecondary,
+                halo = Color.argb(if (highContrast) 218 else 165, 0, 0, 0),
                 adaptive = true,
-                usesDarkForeground = false
+                usesDarkForeground = false,
+                highContrast = highContrast
             )
         }
     }
@@ -5747,7 +5274,7 @@ class MainActivity : ComponentActivity() {
 
     private fun refreshScheduleSystemBars() {
         setSystemBars(Color.TRANSPARENT)
-        window.navigationBarColor = activeThemeColors.gradient.last()
+        window.navigationBarColor = activeThemeColors.navigationBar
         WindowCompat.setDecorFitsSystemWindows(window, false)
         schedulePageRoot?.let { page ->
             page.post { ViewCompat.requestApplyInsets(page) }
@@ -5939,6 +5466,7 @@ class MainActivity : ComponentActivity() {
         liveScheduleBackgroundCrop = crop
         liveScheduleBackgroundScrimColor = previewScrim
         enqueueSchedulePalettePreview(sourceBitmap, crop, previewScrim)
+        scheduleHeader?.updatePageBackground(sourceBitmap, previewScrim, crop)
         bottomNavigation?.updatePageBackground(sourceBitmap, previewScrim, crop)
         radialSwitcher?.updatePageBackground(sourceBitmap, previewScrim, crop)
 
@@ -6022,6 +5550,10 @@ class MainActivity : ComponentActivity() {
                 schedulePageBackgroundScrim = this
             }
             scrimView.setBackgroundColor(restoredScrim)
+            scheduleHeader?.updatePageBackground(
+                restoredBitmap,
+                restoredScrim
+            )
             bottomNavigation?.updatePageBackground(
                 restoredBitmap,
                 restoredScrim
@@ -6036,6 +5568,7 @@ class MainActivity : ComponentActivity() {
             schedulePageBackgroundScrim?.let(page::removeView)
             schedulePageBackgroundImage = null
             schedulePageBackgroundScrim = null
+            scheduleHeader?.updatePageBackground(null, Color.TRANSPARENT)
             bottomNavigation?.updatePageBackground(null, Color.TRANSPARENT)
             radialSwitcher?.updatePageBackground(null, Color.TRANSPARENT)
             applyScheduleTextPalette(resolveScheduleTextPalette(null, Color.TRANSPARENT))
@@ -6057,7 +5590,7 @@ class MainActivity : ComponentActivity() {
                 output.delete()
                 destinationBackup.delete()
                 sourceBackup.delete()
-                writeProcessedBackground(sourceFile, output, crop)
+                val extractedSeedColor = writeProcessedBackground(sourceFile, output, crop)
                 if (pendingSelection) {
                     val sourceDestination = customBackgroundSourceFile()
                     if (sourceDestination.exists() && !sourceDestination.renameTo(sourceBackup)) {
@@ -6095,15 +5628,22 @@ class MainActivity : ComponentActivity() {
                     .putFloat(KEY_CUSTOM_BACKGROUND_CROP_RIGHT, crop.right)
                     .putFloat(KEY_CUSTOM_BACKGROUND_CROP_BOTTOM, crop.bottom)
                     .commit()
+                val newSignature = CampusThemeController.wallpaperFileSignature(destination)
                 destinationBackup.delete()
                 sourceBackup.delete()
+                extractedSeedColor to newSignature
             }
             output.delete()
             destinationBackup.delete()
             sourceBackup.delete()
             if (pendingSelection && sourceFile.isFile) sourceFile.delete()
             runOnUiThread {
-                result.onSuccess {
+                result.onSuccess { (extractedSeedColor, newSignature) ->
+                    cachedCustomBackgroundSignature = null
+                    cachedCustomBackgroundBitmap = null
+                    if (newSignature != null) {
+                        CampusThemeController.applyWallpaperSeed(this, extractedSeedColor, newSignature)
+                    }
                     onComplete(true)
                 }.onFailure { error ->
                     Toast.makeText(
@@ -6121,7 +5661,7 @@ class MainActivity : ComponentActivity() {
         sourceFile: File,
         outputFile: File,
         crop: BackgroundCropSpec
-    ) {
+    ): Int {
         val source = loadBackgroundBitmap(sourceFile)
             ?: throw IllegalArgumentException("无法读取所选图片")
         try {
@@ -6138,11 +5678,13 @@ class MainActivity : ComponentActivity() {
             try {
                 val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
                 Canvas(output).drawBitmap(cropped, 0f, 0f, paint)
+                val seedColor = MaterialMonetEngine.extractSeedColor(output)
                 FileOutputStream(outputFile, false).use { stream ->
                     if (!output.compress(Bitmap.CompressFormat.PNG, 100, stream)) {
                         throw IllegalStateException("无法保存背景图片")
                     }
                 }
+                return seedColor
             } finally {
                 output.recycle()
                 if (cropped !== source && !cropped.isRecycled) cropped.recycle()
@@ -6170,9 +5712,12 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun clearCustomBackground() {
+        cachedCustomBackgroundSignature = null
+        cachedCustomBackgroundBitmap = null
         customBackgroundFile().delete()
         customBackgroundSourceFile().delete()
         customBackgroundPendingSourceFile().delete()
+        CampusThemeController.clearWallpaperPalette(this)
         getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
             .remove(KEY_CUSTOM_BACKGROUND)
             .remove(KEY_CUSTOM_BACKGROUND_CLARITY)
@@ -6186,8 +5731,21 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun loadCustomBackgroundBitmap(): Bitmap? {
-        if (!hasCustomBackground()) return null
-        return loadBackgroundBitmap(customBackgroundFile())
+        if (!hasCustomBackground()) {
+            cachedCustomBackgroundSignature = null
+            cachedCustomBackgroundBitmap = null
+            return null
+        }
+        val file = customBackgroundFile()
+        val signature = CampusThemeController.wallpaperFileSignature(file)
+        val cached = cachedCustomBackgroundBitmap
+        if (signature != null && signature == cachedCustomBackgroundSignature && cached != null && !cached.isRecycled) {
+            return cached
+        }
+        val decoded = loadBackgroundBitmap(file)
+        cachedCustomBackgroundSignature = signature
+        cachedCustomBackgroundBitmap = decoded
+        return decoded
     }
 
     private fun loadBackgroundBitmap(file: File): Bitmap? = runCatching {
@@ -6708,38 +6266,26 @@ class MainActivity : ComponentActivity() {
         val stored = if (refreshMapping) JSONObject() else previousMapping
         val allNames = courses.map { it.name }.distinct().sorted()
         val historicalTerm = termOrder(term) < termOrder(inferredCurrentTerm())
-        // A finished term must be colored from its complete course set. Using today's
-        // calculated week (normally clamped to week 20) marks most historical courses
-        // inactive and falls back every unmapped course to palette index 0.
         val actualWeek = if (historicalTerm) 1 else weekForTerm(term).coerceAtLeast(1)
-        val activeCourses = if (historicalTerm) courses else {
-            courses.filter { latestCourseWeek(it) >= actualWeek }
-        }
-        val activeNames = activeCourses.map { it.name }.distinct()
-        val activeNameSet = activeNames.toSet()
-        val visibleCourseCounts = (if (historicalTerm) activeCourses else {
-            activeCourses.filter { courseVisibleInWeek(it, actualWeek) }
+        val visibleCourseCounts = (if (historicalTerm) courses else {
+            courses.filter { courseVisibleInWeek(it, actualWeek) }
         }).groupingBy { it.name }.eachCount()
-        val relations = buildCourseColorRelations(activeCourses, actualWeek)
+        val relations = buildCourseColorRelations(courses, actualWeek)
         val usedActiveIndices = mutableSetOf<Int>()
         val indexByName = mutableMapOf<String, Int>()
 
-        // 深色模式优先给当前周可见、占用卡片较多的课程分配锚点色，避免未来周
-        // 的隐藏课程先占满色相空间，迫使当前页面上的不同课程落入同一色系。
-        val allocationOrder = activeNames.sortedWith(
-            compareByDescending<String> {
-                if (activeThemeColors.isDark) visibleCourseCounts[it] ?: 0 else 0
-            }
+        // 优先为当前周可见次数多、且全学期相邻/共现冲突最密集的课程分配高区分度锚点色，
+        // 让所有周（包含已结课周次或跨周课程）都能维持稳定且反差鲜明的配色。
+        val allocationOrder = allNames.sortedWith(
+            compareByDescending<String> { visibleCourseCounts[it] ?: 0 }
                 .thenByDescending { relations[it]?.values?.sum() ?: 0.0 }
                 .thenByDescending { relations[it]?.size ?: 0 }
                 .thenBy { it }
         )
-        val preferredOnly = activeNames.size <= COURSE_COLORS.size
-        val candidateCount = when {
-            activeThemeColors.isDark -> maxOf(DARK_COURSE_CANDIDATE_COUNT, activeNames.size + 16)
-            preferredOnly -> COURSE_COLORS.size
-            else -> maxOf(COURSE_COLORS.size, activeNames.size + 8)
-        }
+        val candidateCount = maxOf(
+            if (activeThemeColors.isDark) DARK_COURSE_CANDIDATE_COUNT else COURSE_COLORS.size,
+            allNames.size + 12
+        )
         allocationOrder.forEach { name ->
             val previousIndex = previousMapping.optInt(name, -1)
             val storedIndex = if (refreshMapping) -1 else previousIndex
@@ -6754,26 +6300,29 @@ class MainActivity : ComponentActivity() {
             } else {
                 availableCandidates
             }
-            // 连续色差不足以表达“同色系”：例如橄榄绿与深绿在数值上相隔
-            // 不小，人眼仍会把它们都归为绿色。深色模式先按人眼色系占位，
-            // 当前周不同课程只有在色系确实不足时才允许复用。
-            val familySeparatedCandidates = if (activeThemeColors.isDark) {
-                candidateIndices.filter { candidate ->
-                    !hasCurrentWeekColorFamilyCollision(
-                        name = name,
-                        candidateIndex = candidate,
-                        assignedIndices = indexByName,
-                        relations = relations
-                    )
-                }
-            } else {
-                candidateIndices
-            }
-            val preferredCandidates = familySeparatedCandidates.ifEmpty { candidateIndices }
-            // 先硬性排除同一页面上过于接近的颜色，再用综合评分选择最优项。
-            // 课程很多、色板空间不足时逐级放宽阈值，避免所有候选都被淘汰。
-            val distanceThresholds = if (activeThemeColors.isDark) {
-                listOf(9.0, 7.0, 6.0, 0.0)
+            // 所有主题均优先做人眼色系隔离：第一级先确保任意周相邻卡片绝不撞色系，
+            // 第二级再尽量让同周可见的不同课程也分散到不同色系。
+            val nearbyFamilySeparated = candidateIndices.filter { candidate ->
+                !hasColorFamilyCollision(
+                    name = name,
+                    candidateIndex = candidate,
+                    assignedIndices = indexByName,
+                    relations = relations,
+                    minWeight = NEARBY_COURSE_COLOR_WEIGHT
+                )
+            }.ifEmpty { candidateIndices }
+            val preferredCandidates = nearbyFamilySeparated.filter { candidate ->
+                !hasColorFamilyCollision(
+                    name = name,
+                    candidateIndex = candidate,
+                    assignedIndices = indexByName,
+                    relations = relations,
+                    minWeight = SAME_WEEK_COURSE_COLOR_WEIGHT
+                )
+            }.ifEmpty { nearbyFamilySeparated }
+            // 先排除与相邻/同周课程过于接近的颜色，再用综合评分选出视觉对比最强项。
+            val distanceThresholds = if (activeThemeColors.isDark || CampusThemeController.isMaterialDesign) {
+                listOf(10.5, 8.5, 6.5, 0.0)
             } else {
                 listOf(
                     MIN_SAME_PAGE_COLOR_DISTANCE,
@@ -6805,18 +6354,6 @@ class MainActivity : ComponentActivity() {
             usedActiveIndices += chosen
             stored.put(name, chosen)
         }
-
-        // 已结束课程不再占用颜色名额，但保留自己的历史映射；因此它们可以与当前课程复用颜色。
-        allNames.filterNot { it in activeNameSet }.forEach { name ->
-            val previousIndex = previousMapping.optInt(name, -1)
-            val historical = if (refreshMapping && previousIndex >= 0) {
-                (previousIndex + 1).mod(candidateCount)
-            } else {
-                stored.optInt(name, -1).takeIf { it >= 0 } ?: 0
-            }
-            indexByName[name] = historical
-            stored.put(name, historical)
-        }
         val activeMap = JSONObject()
         allNames.forEach { name -> activeMap.put(name, indexByName[name] ?: 0) }
         if (persistMapping) {
@@ -6827,26 +6364,27 @@ class MainActivity : ComponentActivity() {
         return courses.map { it.copy(background = courseColorAt(indexByName[it.name] ?: 0)) }
     }
 
-    private fun hasCurrentWeekColorFamilyCollision(
+    private fun hasColorFamilyCollision(
         name: String,
         candidateIndex: Int,
         assignedIndices: Map<String, Int>,
-        relations: Map<String, Map<String, Double>>
+        relations: Map<String, Map<String, Double>>,
+        minWeight: Double
     ): Boolean {
-        val candidateFamily = darkCourseColorFamily(courseColorAt(candidateIndex))
+        val candidateFamily = courseColorFamily(displayedCourseColor(courseColorAt(candidateIndex)))
         val courseRelations = relations[name].orEmpty()
         return assignedIndices.any { (otherName, otherIndex) ->
             val relationWeight = courseRelations[otherName] ?: return@any false
-            relationWeight >= CURRENT_WEEK_COURSE_COLOR_WEIGHT &&
-                darkCourseColorFamily(courseColorAt(otherIndex)) == candidateFamily
+            relationWeight >= minWeight &&
+                courseColorFamily(displayedCourseColor(courseColorAt(otherIndex))) == candidateFamily
         }
     }
 
     /**
-     * 深色课程使用 8 个人眼色系。绿色范围刻意加宽，避免橄榄绿、草绿和深绿
+     * 基于最终上屏色划分 8 个人眼色系。绿色范围刻意加宽，避免橄榄绿、草绿和深绿
      * 虽然色相数值不同，却在同一页面上仍被感知为两种近似绿色。
      */
-    private fun darkCourseColorFamily(color: Int): Int {
+    private fun courseColorFamily(color: Int): Int {
         val lab = colorToOklab(color)
         val hue = Math.toDegrees(kotlin.math.atan2(lab[2], lab[1])).let {
             if (it < 0.0) it + 360.0 else it
@@ -6870,20 +6408,27 @@ class MainActivity : ComponentActivity() {
         relations: Map<String, Map<String, Double>>
     ): Double {
         val courseRelations = relations[name].orEmpty()
-        return assignedIndices.asSequence()
+        val nearbyMin = assignedIndices.asSequence()
             .mapNotNull { (otherName, otherIndex) ->
                 val relationWeight = courseRelations[otherName] ?: return@mapNotNull null
-                // 深色硬约束只针对当前周真正同时可见的课程。若把未来所有课程
-                // 一起塞进硬约束，课程较多时阈值必然降到 0，反而放过当前页撞色。
-                val requiresHardSeparation = !activeThemeColors.isDark ||
-                    relationWeight >= CURRENT_WEEK_COURSE_COLOR_WEIGHT
-                if (requiresHardSeparation) {
+                if (relationWeight >= NEARBY_COURSE_COLOR_WEIGHT) {
                     colorDistance(courseColorAt(candidateIndex), courseColorAt(otherIndex))
                 } else {
                     null
                 }
             }
-            .minOrNull() ?: 100.0
+            .minOrNull()
+        val sameWeekMin = assignedIndices.asSequence()
+            .mapNotNull { (otherName, otherIndex) ->
+                courseRelations[otherName] ?: return@mapNotNull null
+                colorDistance(courseColorAt(candidateIndex), courseColorAt(otherIndex))
+            }
+            .minOrNull()
+        return when {
+            nearbyMin != null && sameWeekMin != null -> minOf(nearbyMin, sameWeekMin * 1.15)
+            nearbyMin != null -> nearbyMin
+            else -> sameWeekMin ?: 100.0
+        }
     }
 
     private fun courseColorAssignmentScore(
@@ -6912,47 +6457,31 @@ class MainActivity : ComponentActivity() {
             }
             weightedDistance += distance * relationWeight
             relationWeightTotal += relationWeight
-            val spatiallyNearby = relationWeight == NEARBY_COURSE_COLOR_WEIGHT ||
-                relationWeight >= CURRENT_WEEK_NEARBY_COURSE_COLOR_WEIGHT
-            if (spatiallyNearby) {
+            if (relationWeight >= NEARBY_COURSE_COLOR_WEIGHT) {
                 nearbyMinimum = minOf(nearbyMinimum, distance)
             }
         }
 
         val fallbackDistance = globalMinimum.takeIf(Double::isFinite) ?: 100.0
         val termDistance = sameWeekMinimum.takeIf(Double::isFinite) ?: fallbackDistance
-        val pageDistance = if (activeThemeColors.isDark) {
-            currentWeekMinimum.takeIf(Double::isFinite) ?: termDistance
-        } else {
-            termDistance
-        }
+        val pageDistance = currentWeekMinimum.takeIf(Double::isFinite) ?: termDistance
         val nearDistance = nearbyMinimum.takeIf(Double::isFinite) ?: pageDistance
         val pageAverage = if (relationWeightTotal > 0.0) {
             weightedDistance / relationWeightTotal
         } else {
             fallbackDistance
         }
-        val stabilityBonus = if (candidateIndex == storedIndex) 4.0 else 0.0
+        val stabilityBonus = if (candidateIndex == storedIndex) 3.0 else 0.0
         val generatedPenalty = if (candidateIndex >= COURSE_COLORS.size) 6.0 else 0.0
 
-        // 深色模式以当前周真实可见色差为首要目标；未来周关系用于平均分打破
-        // 相近方案。历史颜色仅作为轻量偏好，不能压过当前页面辨识度。
-        return pageDistance * 5.0 +
-            nearDistance * 1.8 +
-            pageAverage * 0.7 +
-            fallbackDistance * 0.45 +
+        return pageDistance * 4.5 +
+            nearDistance * 4.5 +
+            termDistance * 2.0 +
+            pageAverage * 1.0 +
+            fallbackDistance * 0.5 +
             stabilityBonus -
             generatedPenalty -
             candidateIndex * 0.001
-    }
-
-    private fun latestCourseWeek(course: Course): Int {
-        val normalized = course.weeks.replace("周", "").replace("—", "-").replace("至", "-")
-        val ranges = Regex("(\\d+)(?:\\s*-\\s*(\\d+))?").findAll(normalized).toList()
-        if (ranges.isEmpty()) return 20
-        return ranges.maxOfOrNull { match ->
-            match.groupValues[2].toIntOrNull() ?: match.groupValues[1].toIntOrNull() ?: 20
-        }?.coerceIn(1, 20) ?: 20
     }
 
     private fun buildCourseColorRelations(
@@ -6966,7 +6495,7 @@ class MainActivity : ComponentActivity() {
             for (secondIndex in firstIndex + 1 until courses.size) {
                 val second = courses[secondIndex]
                 if (first.name == second.name) continue
-                val coexist = (fromWeek..20).any { week ->
+                val coexist = (1..20).any { week ->
                     courseVisibleInWeek(first, week) && courseVisibleInWeek(second, week)
                 }
                 if (!coexist) continue
@@ -6975,8 +6504,8 @@ class MainActivity : ComponentActivity() {
                 val nearby = courseBlocksAreNear(first, second)
                 val weight = when {
                     visibleThisWeek && nearby -> CURRENT_WEEK_NEARBY_COURSE_COLOR_WEIGHT
-                    visibleThisWeek -> CURRENT_WEEK_COURSE_COLOR_WEIGHT
                     nearby -> NEARBY_COURSE_COLOR_WEIGHT
+                    visibleThisWeek -> CURRENT_WEEK_COURSE_COLOR_WEIGHT
                     else -> SAME_WEEK_COURSE_COLOR_WEIGHT
                 }
                 graph[first.name]?.merge(second.name, weight, ::maxOf)
@@ -7000,28 +6529,10 @@ class MainActivity : ComponentActivity() {
         return if (dayGap == 0) slotGap <= 1 else slotGap == 0
     }
 
-    /** OKLab 欧氏距离；深色模式直接比较最终显示的前景色。 */
+    /** OKLab 欧氏距离；直接基于当前主题最终上屏渲染色计算感知色差。 */
     private fun colorDistance(first: Int, second: Int): Double {
-        val firstCompared = if (activeThemeColors.isDark) {
-            darkCourseTone(
-                first,
-                lightness = DARK_COURSE_FOREGROUND_LIGHTNESS,
-                chroma = DARK_COURSE_FOREGROUND_CHROMA,
-                alpha = 255
-            )
-        } else {
-            first
-        }
-        val secondCompared = if (activeThemeColors.isDark) {
-            darkCourseTone(
-                second,
-                lightness = DARK_COURSE_FOREGROUND_LIGHTNESS,
-                chroma = DARK_COURSE_FOREGROUND_CHROMA,
-                alpha = 255
-            )
-        } else {
-            second
-        }
+        val firstCompared = displayedCourseColor(first)
+        val secondCompared = displayedCourseColor(second)
         val firstLab = colorToOklab(firstCompared)
         val secondLab = colorToOklab(secondCompared)
         val lightness = firstLab[0] - secondLab[0]
@@ -7060,7 +6571,14 @@ class MainActivity : ComponentActivity() {
 
     private fun courseColorAt(index: Int): Int {
         if (index < COURSE_COLORS.size) return COURSE_COLORS[index]
-        return Color.HSVToColor(floatArrayOf((index * 137.508f) % 360f, 0.48f, 0.90f))
+        val rawHue = (index * 137.508f) % 360f
+        // 避开 42°..72° 低区分度灰黄区段，向两侧推开以增强色相辨识度
+        val hue = if (rawHue in 42f..72f) {
+            if (rawHue < 57f) 34f else 82f
+        } else {
+            rawHue
+        }
+        return Color.HSVToColor(floatArrayOf(hue, 0.56f, 0.86f))
     }
 
     /**
@@ -7109,8 +6627,15 @@ class MainActivity : ComponentActivity() {
         )
     }
 
-    /** 所有深色卡片使用相同感知明度，避免蓝、红、黄看起来深浅不一。 */
+    /** 所有深色卡片使用相同感知明度，避免蓝、红、黄看起来深浅不一；Material 模式下采用柔和 Tonal 粉彩容器。 */
     private fun displayedCourseColor(color: Int): Int {
+        if (CampusThemeController.isMaterialDesign) {
+            return if (activeThemeColors.isDark) {
+                darkCourseTone(color, lightness = 0.29, chroma = 0.060, alpha = 240)
+            } else {
+                darkCourseTone(color, lightness = 0.89, chroma = 0.068, alpha = 244)
+            }
+        }
         if (!activeThemeColors.isDark) return color
         return darkCourseTone(
             color,
@@ -7120,8 +6645,15 @@ class MainActivity : ComponentActivity() {
         )
     }
 
-    /** 前景与卡片共享色相，以柔和的浅彩色保持辨识度，避免高彩度霓虹感。 */
+    /** 前景与卡片共享色相，以柔和的浅彩色保持辨识度；Material 模式下保证与粉彩容器高对比度。 */
     private fun displayedCourseForeground(color: Int, fallback: Int): Int {
+        if (CampusThemeController.isMaterialDesign) {
+            return if (activeThemeColors.isDark) {
+                darkCourseTone(color, lightness = 0.88, chroma = 0.068, alpha = 255)
+            } else {
+                darkCourseTone(color, lightness = 0.32, chroma = 0.095, alpha = 255)
+            }
+        }
         if (!activeThemeColors.isDark) return fallback
         return darkCourseTone(
             color,
@@ -7414,18 +6946,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == DORM_QR_SAVE_PERMISSION_REQUEST) {
-            if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
-                saveDormRechargeQrToGallery()
-            } else {
-                showLiquidToast(
-                    message = "未获得相册权限，无法保存支付码",
-                    visual = LiquidToastVisual.ERROR,
-                    durationMillis = 2_600L
-                )
-            }
-            return
-        }
         if (requestCode != NOTIFICATION_PERMISSION_REQUEST) return
         if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
             if (pendingScoreUpdateEnable) {
@@ -8558,12 +8078,6 @@ class MainActivity : ComponentActivity() {
             hideRefreshScheduleConfirmation()
             return
         }
-        if (dormElectricityOverlay != null) {
-            // Legacy Activity back handling must obey the detail dialog's close-button-only rule too.
-            if (dormElectricityOverlay?.isRechargeDetailVisible() == true) return
-            hideDormElectricityPage()
-            return
-        }
         if (scoreDetailOverlay != null) {
             hideScoreDetail()
             return
@@ -8572,8 +8086,12 @@ class MainActivity : ComponentActivity() {
             hideTrainingPlanPage()
             return
         }
-        if (gradeExamOverlay != null) {
-            hideGradeExamPage()
+        if (scoreModeOverlay != null) {
+            hideScoreModePicker()
+            return
+        }
+        if (scoreTermOverlay != null) {
+            hideScoreTermPicker()
             return
         }
         if (unifiedAuthDialogOverlay != null) {
@@ -8638,6 +8156,10 @@ class MainActivity : ComponentActivity() {
         }
 
         override fun draw(canvas: Canvas) {
+            if (CampusThemeController.isMaterialDesign) {
+                canvas.drawColor(activeThemeColors.pageBackground)
+                return
+            }
             canvas.drawRect(bounds, gradientPaint)
         }
 
@@ -8950,7 +8472,8 @@ class MainActivity : ComponentActivity() {
     private data class CoursePlacement(
         val course: Course,
         val column: Int,
-        val columnCount: Int
+        val columnCount: Int,
+        val sourceCourses: List<Course> = listOf(course)
     )
 
     /**
@@ -9289,7 +8812,7 @@ class MainActivity : ComponentActivity() {
         private var gestureAxis = 0 // 0 未确定，1 横向翻页，2 纵向手势
         private var pageAnimator: ValueAnimator? = null
         private var courseRemovalAnimator: ValueAnimator? = null
-        private var removingCourse: Course? = null
+        private var removingCourses: List<Course> = emptyList()
         private var courseRemovalProgress = 0f
         private var coursesAfterRemoval: List<Course>? = null
         private var pageVelocityTracker: VelocityTracker? = null
@@ -9474,19 +8997,24 @@ class MainActivity : ComponentActivity() {
             invalidate()
         }
 
-        fun animateCourseRemoval(course: Course, updated: List<Course>) {
+        fun animateCourseRemoval(
+            course: Course,
+            updated: List<Course>,
+            sourceCourses: List<Course> = listOf(course)
+        ) {
             // The cache is already saved. Animation only delays the visible update,
             // so leaving the page cannot cancel the user's deletion.
             finishCourseRemoval()
-            if (!isAttachedToWindow || !courseVisibleOnDisplayedSchedule(course, weekIndex) ||
-                courses.none { sameCourseRecord(it, course) }
+            val targets = sourceCourses.ifEmpty { listOf(course) }
+            if (!isAttachedToWindow ||
+                targets.none { t -> courseVisibleOnDisplayedSchedule(t, weekIndex) && courses.any { sameCourseRecord(it, t) } }
             ) {
                 setCourses(updated)
                 return
             }
             clearAddCourseSelection(invalidateView = false)
             clearSwipeBitmaps()
-            removingCourse = course
+            removingCourses = targets
             coursesAfterRemoval = updated
             courseRemovalProgress = 0f
             val animator = ValueAnimator.ofFloat(0f, 1f).apply {
@@ -9514,7 +9042,7 @@ class MainActivity : ComponentActivity() {
             courseRemovalAnimator = null
             coursesAfterRemoval?.let { courses = it }
             coursesAfterRemoval = null
-            removingCourse = null
+            removingCourses = emptyList()
             courseRemovalProgress = 0f
         }
 
@@ -9522,13 +9050,15 @@ class MainActivity : ComponentActivity() {
             cancelCourseLongPress()
             coursePointerDown = true
             if (viewingPublicSchedule || onLoginPage || currentMainSection != 0) return
-            val course = findCourseAt(x, y) ?: return
+            val placement = findPlacementAt(x, y) ?: return
+            val course = placement.course
+            val sourceCourses = placement.sourceCourses
             courseLongPressCandidate = course
             val callback = Runnable {
                 courseLongPressRunnable = null
                 if (canBeginCourseDrag(course)) {
                     courseLongPressRecognized = true
-                    beginCourseDragDeletion(this, course)
+                    beginCourseDragDeletion(this, course, sourceCourses)
                 }
             }
             courseLongPressRunnable = callback
@@ -9560,16 +9090,24 @@ class MainActivity : ComponentActivity() {
             invalidate()
         }
 
-        fun courseDragPreview(course: Course): CourseDragPreview? {
+        fun courseDragPreview(
+            course: Course,
+            sourceCourses: List<Course> = listOf(course)
+        ): CourseDragPreview? {
+            val targets = sourceCourses.ifEmpty { listOf(course) }
             val placement = buildCoursePlacements(courses.filter { courseVisibleOnDisplayedSchedule(it, weekIndex) })
-                .firstOrNull { sameCourseRecord(it.course, course) } ?: return null
-            val bounds = courseCardBounds(course, placement.column, placement.columnCount)
+                .firstOrNull { p ->
+                    sameCourseRecord(p.course, course) ||
+                        targets.any { t -> p.sourceCourses.any { sameCourseRecord(it, t) } }
+                } ?: return null
+            val renderedCourse = placement.course
+            val bounds = courseCardBounds(renderedCourse, placement.column, placement.columnCount)
             val inset = dp(3f)
             val bitmap = Bitmap.createBitmap(kotlin.math.ceil(bounds.width()).toInt() + inset * 2,
                 kotlin.math.ceil(bounds.height()).toInt() + inset * 2, Bitmap.Config.ARGB_8888)
             Canvas(bitmap).apply {
                 translate(inset - bounds.left, inset - bounds.top)
-                drawCourse(this, course, placement.column, placement.columnCount)
+                drawCourse(this, renderedCourse, placement.column, placement.columnCount, placement.sourceCourses)
             }
             return CourseDragPreview(bitmap, android.graphics.Point(
                 (downX - bounds.left + inset).roundToInt(), (downY - bounds.top + inset).roundToInt()))
@@ -9578,7 +9116,8 @@ class MainActivity : ComponentActivity() {
 
         private fun handleScheduleTap(x: Float, y: Float) {
             val cell = findScheduleCellAt(x, y)
-            val tappedCourse = findCourseAt(x, y) ?: cell?.let { (day, slot) ->
+            val tappedPlacement = findPlacementAt(x, y)
+            val tappedCourse = tappedPlacement?.course ?: cell?.let { (day, slot) ->
                 courses.firstOrNull { course ->
                     course.day == day &&
                         slot >= course.startSlot &&
@@ -9588,7 +9127,7 @@ class MainActivity : ComponentActivity() {
             }
             if (tappedCourse != null) {
                 clearAddCourseSelection()
-                showCourseDetails(tappedCourse)
+                showCourseDetails(tappedCourse, tappedPlacement?.sourceCourses ?: listOf(tappedCourse))
                 return
             }
             if (cell == null || viewingPublicSchedule || weekIndex <= 0) {
@@ -9792,6 +9331,72 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        private fun mergeMergedWeeksLabel(first: String, second: String): String {
+            val a = first.trim()
+            val b = second.trim()
+            if (a.isBlank()) return b
+            if (b.isBlank() || a == b) return a
+            val parts = linkedSetOf<String>()
+            a.split(',', '，', '、').map { it.trim() }.filter { it.isNotEmpty() }.forEach { parts += it }
+            b.split(',', '，', '、').map { it.trim() }.filter { it.isNotEmpty() }.forEach { parts += it }
+            return parts.joinToString(", ")
+        }
+
+        private fun mergeAdjacentVisibleCourses(visibleCourses: List<Course>): List<Pair<Course, List<Course>>> {
+            fun overlaps(first: Course, second: Course): Boolean {
+                if (first.day != second.day) return false
+                val firstEnd = first.startSlot + first.slotCount
+                val secondEnd = second.startSlot + second.slotCount
+                return first.startSlot < secondEnd && second.startSlot < firstEnd
+            }
+
+            val merged = mutableListOf<Pair<Course, List<Course>>>()
+            visibleCourses.filter { it.day in 0..6 && it.startSlot in 0..9 }
+                .groupBy { it.day }
+                .values
+                .forEach { dayCourses ->
+                    val sorted = dayCourses.sortedWith(
+                        compareBy<Course> { it.startSlot }
+                            .thenByDescending { it.slotCount }
+                    )
+                    var index = 0
+                    while (index < sorted.size) {
+                        var combined = sorted[index]
+                        val groupIndices = mutableSetOf(index)
+                        val groupSources = mutableListOf(sorted[index])
+                        var nextIndex = index + 1
+                        while (nextIndex < sorted.size) {
+                            val candidate = sorted[nextIndex]
+                            val canMerge = combined.day == candidate.day &&
+                                combined.startSlot + combined.slotCount == candidate.startSlot &&
+                                combined.name.trim() == candidate.name.trim() &&
+                                combined.teacher.trim() == candidate.teacher.trim() &&
+                                combined.room.trim() == candidate.room.trim() &&
+                                combined.isCustom == candidate.isCustom &&
+                                sorted.indices.none { other ->
+                                    other !in groupIndices && other != nextIndex &&
+                                        (overlaps(sorted[other], combined) || overlaps(sorted[other], candidate))
+                                }
+                            if (!canMerge) break
+                            combined = combined.copy(
+                                slotCount = combined.slotCount + candidate.slotCount,
+                                weeks = mergeMergedWeeksLabel(combined.weeks, candidate.weeks),
+                                bagNote = combined.bagNote.ifBlank { candidate.bagNote },
+                                examNote = combined.examNote.ifBlank { candidate.examNote },
+                                customNote = combined.customNote.ifBlank { candidate.customNote },
+                                customNoteWeek = if (combined.customNote.isNotBlank()) combined.customNoteWeek else candidate.customNoteWeek
+                            )
+                            groupIndices += nextIndex
+                            groupSources += candidate
+                            nextIndex++
+                        }
+                        merged += combined to groupSources
+                        index = nextIndex
+                    }
+                }
+            return merged
+        }
+
         private fun buildCoursePlacements(visibleCourses: List<Course>): List<CoursePlacement> {
             val result = mutableListOf<CoursePlacement>()
 
@@ -9802,39 +9407,40 @@ class MainActivity : ComponentActivity() {
                 return first.startSlot < secondEnd && second.startSlot < firstEnd
             }
 
-            visibleCourses.filter { it.day in 0..6 && it.startSlot in 0..9 }
-                .groupBy { it.day }
+            mergeAdjacentVisibleCourses(visibleCourses)
+                .groupBy { it.first.day }
                 .values
-                .forEach { dayCourses ->
-                    val sorted = dayCourses.sortedWith(
-                        compareBy<Course> { it.startSlot }
-                            .thenByDescending { it.slotCount }
+                .forEach { dayEntries ->
+                    val sorted = dayEntries.sortedWith(
+                        compareBy<Pair<Course, List<Course>>> { it.first.startSlot }
+                            .thenByDescending { it.first.slotCount }
                     )
-                    val component = mutableListOf<Course>()
+                    val component = mutableListOf<Pair<Course, List<Course>>>()
 
                     fun flushComponent() {
                         if (component.isEmpty()) return
                         val columnEnds = mutableListOf<Int>()
-                        val assigned = mutableListOf<Pair<Course, Int>>()
-                        component.forEach { course ->
+                        val assigned = mutableListOf<Pair<Pair<Course, List<Course>>, Int>>()
+                        component.forEach { entry ->
+                            val course = entry.first
                             val column = columnEnds.indexOfFirst { end -> end <= course.startSlot }
                                 .let { if (it >= 0) it else columnEnds.size }
                             if (column == columnEnds.size) columnEnds += 0
                             columnEnds[column] = course.startSlot + course.slotCount
-                            assigned += course to column
+                            assigned += entry to column
                         }
                         val columnCount = columnEnds.size
-                        assigned.forEach { (course, column) ->
-                            result += CoursePlacement(course, column, columnCount)
+                        assigned.forEach { (entry, column) ->
+                            result += CoursePlacement(entry.first, column, columnCount, entry.second)
                         }
                         component.clear()
                     }
 
-                    sorted.forEach { course ->
-                        if (component.isNotEmpty() && component.none { overlaps(it, course) }) {
+                    sorted.forEach { entry ->
+                        if (component.isNotEmpty() && component.none { overlaps(it.first, entry.first) }) {
                             flushComponent()
                         }
-                        component += course
+                        component += entry
                     }
                     flushComponent()
                 }
@@ -9860,7 +9466,7 @@ class MainActivity : ComponentActivity() {
                 }
             val hasVisibleCourse = placements.isNotEmpty() || showAddPlaceholder
             placements.forEach { placement ->
-                drawCourse(canvas, placement.course, placement.column, placement.columnCount)
+                drawCourse(canvas, placement.course, placement.column, placement.columnCount, placement.sourceCourses)
             }
             if (showAddPlaceholder) {
                 drawAddCoursePlaceholder(
@@ -10282,7 +9888,12 @@ class MainActivity : ComponentActivity() {
                 headerDate.add(Calendar.DAY_OF_MONTH, day)
                 val isToday = headerDate.get(Calendar.YEAR) == today.get(Calendar.YEAR) &&
                     headerDate.get(Calendar.DAY_OF_YEAR) == today.get(Calendar.DAY_OF_YEAR)
-                val textColor = if (isToday) scheduleTextPalette.primary else scheduleTextPalette.secondary
+                val textColor = when {
+                    isToday && CampusThemeController.isMaterialDesign && currentPageBackgroundBitmap == null ->
+                        activeThemeColors.primary
+                    isToday -> scheduleTextPalette.primary
+                    else -> scheduleTextPalette.secondary
+                }
                 drawCenteredText(
                     canvas,
                     dayNames[day],
@@ -10382,13 +9993,21 @@ class MainActivity : ComponentActivity() {
             return out
         }
 
-        private fun drawCourse(canvas: Canvas, course: Course, column: Int = 0, columnCount: Int = 1) {
+        private fun drawCourse(
+            canvas: Canvas,
+            course: Course,
+            column: Int = 0,
+            columnCount: Int = 1,
+            sourceCourses: List<Course> = listOf(course)
+        ) {
             courseCardBounds(course, column, columnCount, rect)
             val left = rect.left
             val top = rect.top
             val right = rect.right
             val bottom = rect.bottom
-            val removalProgress = if (removingCourse?.let { sameCourseRecord(it, course) } == true) {
+            val removalProgress = if (removingCourses.any { rem ->
+                    sameCourseRecord(rem, course) || sourceCourses.any { sameCourseRecord(it, rem) }
+                }) {
                 courseRemovalProgress.coerceIn(0f, 1f)
             } else 0f
             if (removalProgress >= 1f) return
@@ -10405,18 +10024,25 @@ class MainActivity : ComponentActivity() {
             } else null
             paint.style = Paint.Style.FILL
             paint.color = displayedCourseColor(course.background)
-            val corner = minOf(dp(9f).toFloat(), dayColumnWidth * .12f); canvas.drawRoundRect(rect, corner, corner, paint)
-            paint.style = Paint.Style.STROKE
-            paint.strokeWidth = dp(if (activeThemeColors.isDark) 1f else 2f).toFloat()
-            paint.color = if (activeThemeColors.isDark) {
-                ColorUtils.setAlphaComponent(
-                    displayedCourseForeground(course.background, course.foreground),
-                    62
-                )
-            } else {
-                Color.argb(175, 255, 255, 255)
-            }
+            val isMaterial = CampusThemeController.isMaterialDesign
+            val corner = minOf(dp(if (isMaterial) 12f else 9f).toFloat(), dayColumnWidth * (if (isMaterial) .16f else .12f))
             canvas.drawRoundRect(rect, corner, corner, paint)
+            if (!isMaterial || activeThemeColors.isDark) {
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = dp(if (isMaterial || activeThemeColors.isDark) 1f else 2f).toFloat()
+                paint.color = when {
+                    isMaterial -> ColorUtils.setAlphaComponent(
+                        displayedCourseForeground(course.background, course.foreground),
+                        42
+                    )
+                    activeThemeColors.isDark -> ColorUtils.setAlphaComponent(
+                        displayedCourseForeground(course.background, course.foreground),
+                        62
+                    )
+                    else -> Color.argb(175, 255, 255, 255)
+                }
+                canvas.drawRoundRect(rect, corner, corner, paint)
+            }
             val padding = maxOf(dp(3f).toFloat(), minOf(dp(7f).toFloat(), dayColumnWidth * .075f))
             // 使用卡片的真实内部宽度。列宽还包含左右各 3dp 的卡片外边距，
             // 若直接使用 dayColumnWidth，W/M 等宽字形会被误判为能够放下并越界。
@@ -10448,16 +10074,17 @@ class MainActivity : ComponentActivity() {
             removalLayer?.let(canvas::restoreToCount)
         }
 
-        private fun findCourseAt(x: Float, y: Float): Course? {
+        private fun findPlacementAt(x: Float, y: Float): CoursePlacement? {
             if (y < headerHeight) return null
             return buildCoursePlacements(courses.filter {
                 courseVisibleOnDisplayedSchedule(it, weekIndex)
-            })
-                .firstOrNull { placement ->
+            }).firstOrNull { placement ->
                 val bounds = courseCardBounds(placement.course, placement.column, placement.columnCount)
                 x in bounds.left..bounds.right && y in bounds.top..bounds.bottom
-            }?.course
+            }
         }
+
+        private fun findCourseAt(x: Float, y: Float): Course? = findPlacementAt(x, y)?.course
 
         private fun wrapCourseLines(course: Course, size: Float, maxWidth: Float): List<String> {
             paint.textSize = size
@@ -10551,13 +10178,14 @@ class MainActivity : ComponentActivity() {
                 liveScheduleBackgroundScrimColor ?: customBackgroundScrimColor()
         }
 
-        private fun localScheduleHaloColor(
+        private fun localScheduleTextPresentation(
             textColor: Int,
             centerX: Float,
             centerY: Float,
             measuredTextWidth: Float,
             textSize: Float
-        ): Int {
+        ): Triple<Int, Int, Float> {
+            val defaultStroke = maxOf(dp(0.40f).toFloat(), textSize * 0.045f)
             val bitmap = liveScheduleBackgroundBitmap ?: currentPageBackgroundBitmap
             val pageWidth = backgroundSamplePageWidth
             val pageHeight = backgroundSamplePageHeight
@@ -10566,7 +10194,7 @@ class MainActivity : ComponentActivity() {
                 bitmap.isRecycled ||
                 pageWidth <= 0f ||
                 pageHeight <= 0f
-            ) return scheduleTextPalette.halo
+            ) return Triple(textColor, scheduleTextPalette.halo, defaultStroke)
 
             val previewCrop = liveScheduleBackgroundCrop
             val cropWidth = previewCrop
@@ -10592,7 +10220,11 @@ class MainActivity : ComponentActivity() {
                 .coerceIn(dp(8f).toFloat(), dp(90f).toFloat())
             val halfHeight = (textSize * 0.55f).coerceAtLeast(dp(4f).toFloat())
             val opaqueTextColor = ColorUtils.setAlphaComponent(textColor, 255)
+            val extremeDark = Color.rgb(8, 9, 11)
+            val extremeLight = Color.rgb(255, 255, 255)
             var contrastTotal = 0.0
+            var extremeDarkTotal = 0.0
+            var extremeLightTotal = 0.0
             var sampleCount = 0
 
             for (row in 0 until 3) {
@@ -10617,21 +10249,53 @@ class MainActivity : ComponentActivity() {
                         wallpaperColor
                     )
                     contrastTotal += ColorUtils.calculateContrast(opaqueTextColor, finalColor)
+                    extremeDarkTotal += ColorUtils.calculateContrast(extremeDark, finalColor)
+                    extremeLightTotal += ColorUtils.calculateContrast(extremeLight, finalColor)
                     sampleCount++
                 }
             }
-            val contrast = contrastTotal / sampleCount.coerceAtLeast(1)
-            val baseAlpha = Color.alpha(scheduleTextPalette.halo)
+            val safeSamples = sampleCount.coerceAtLeast(1)
+            val contrast = contrastTotal / safeSamples
+            val avgDarkContrast = extremeDarkTotal / safeSamples
+            val avgLightContrast = extremeLightTotal / safeSamples
+
+            var resolvedTextColor = textColor
+            var resolvedHaloBase = scheduleTextPalette.halo
+            var strokeWidth = defaultStroke
+
+            if (contrast < 3.0) {
+                // 局部刚好压在反色发丝/色块上：平滑拉向极对比色，若另一侧局部对比度明显更高则本地翻转为极对比色
+                val targetContrastColor = if (scheduleTextPalette.usesDarkForeground) {
+                    if (avgLightContrast > avgDarkContrast + 1.2) extremeLight else extremeDark
+                } else {
+                    if (avgDarkContrast > avgLightContrast + 1.2) extremeDark else extremeLight
+                }
+                val blendRatio = ((3.0 - contrast) / 1.5).toFloat().coerceIn(0.45f, 1f)
+                resolvedTextColor = ColorUtils.blendARGB(opaqueTextColor, targetContrastColor, blendRatio)
+                resolvedHaloBase = if (targetContrastColor == extremeDark) {
+                    Color.argb(225, 255, 255, 255)
+                } else {
+                    Color.argb(225, 0, 0, 0)
+                }
+                strokeWidth = maxOf(dp(0.90f).toFloat(), textSize * 0.072f)
+            } else if (contrast < 4.2) {
+                val targetContrastColor = if (scheduleTextPalette.usesDarkForeground) extremeDark else extremeLight
+                val blendRatio = ((4.2 - contrast) / 1.2).toFloat().coerceIn(0.25f, 0.7f)
+                resolvedTextColor = ColorUtils.blendARGB(opaqueTextColor, targetContrastColor, blendRatio)
+                strokeWidth = maxOf(dp(0.85f).toFloat(), textSize * 0.068f)
+            }
+
+            val baseAlpha = Color.alpha(resolvedHaloBase)
             val alphaScale = when {
                 contrast >= 7.0 -> 0.56f
-                contrast >= 4.5 -> 0.74f
-                contrast >= 3.0 -> 1f
+                contrast >= 4.2 -> 0.80f
                 else -> 1.28f
             }
-            return ColorUtils.setAlphaComponent(
-                scheduleTextPalette.halo,
-                (baseAlpha * alphaScale).roundToInt().coerceIn(72, 196)
+            val finalHalo = ColorUtils.setAlphaComponent(
+                resolvedHaloBase,
+                (baseAlpha * alphaScale).roundToInt().coerceIn(72, 225)
             )
+            return Triple(resolvedTextColor, finalHalo, strokeWidth)
         }
 
         private fun drawCenteredText(
@@ -10650,22 +10314,25 @@ class MainActivity : ComponentActivity() {
             paint.textAlign = Paint.Align.CENTER
             val metrics = paint.fontMetrics
             val baseline = centerY - (metrics.ascent + metrics.descent) / 2f
+            var resolvedTextColor = color
             if (scheduleTextPalette.adaptive) {
-                paint.style = Paint.Style.STROKE
-                paint.strokeWidth = maxOf(dp(0.40f).toFloat(), size * 0.045f)
-                paint.strokeJoin = Paint.Join.ROUND
-                paint.color = localScheduleHaloColor(
+                val (localTextColor, localHaloColor, localStrokeWidth) = localScheduleTextPresentation(
                     textColor = color,
                     centerX = centerX,
                     centerY = centerY,
                     measuredTextWidth = paint.measureText(value),
                     textSize = size
                 )
+                resolvedTextColor = localTextColor
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = localStrokeWidth
+                paint.strokeJoin = Paint.Join.ROUND
+                paint.color = localHaloColor
                 canvas.drawText(value, centerX, baseline, paint)
             }
             paint.style = if (extraBold) Paint.Style.FILL_AND_STROKE else Paint.Style.FILL
             paint.strokeWidth = if (extraBold) maxOf(dp(0.18f).toFloat(), size * 0.008f) else 0f
-            paint.color = color
+            paint.color = resolvedTextColor
             canvas.drawText(value, centerX, baseline, paint)
             paint.isFakeBoldText = false
             paint.strokeWidth = 0f
@@ -10691,8 +10358,13 @@ class MainActivity : ComponentActivity() {
         return "@$room"
     }
 
-    private fun beginCourseDragDeletion(grid: ScheduleGridView, course: Course) {
+    private fun beginCourseDragDeletion(
+        grid: ScheduleGridView,
+        course: Course,
+        sourceCourses: List<Course> = listOf(course)
+    ) {
         if (courseDragSource != null || viewingPublicSchedule || detailOverlay != null) return
+        val targets = sourceCourses.ifEmpty { listOf(course) }
         val account = getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getString(KEY_ACCOUNT, "").orEmpty()
         val term = selectedTerm()
         val generation = ++courseDragCaptureGeneration
@@ -10705,7 +10377,7 @@ class MainActivity : ComponentActivity() {
                 if (generation == courseDragCaptureGeneration) courseDragSource = null
                 return@captureUpdateBackdrop
             }
-            val preview = grid.courseDragPreview(course)
+            val preview = grid.courseDragPreview(course, targets)
             if (preview == null) {
                 snapshot?.takeUnless(Bitmap::isRecycled)?.recycle()
                 courseDragSource = null
@@ -10714,10 +10386,11 @@ class MainActivity : ComponentActivity() {
             lateinit var overlay: LiquidCourseDeleteTargetView
             overlay = LiquidCourseDeleteTargetView(this, snapshot, preview,
                 onDelete = {
+                    val cached = loadCourseCache()
                     val valid = courseDragDeleteOverlay === overlay && !viewingPublicSchedule && !onLoginPage &&
                         currentMainSection == 0 && scheduleGrid === grid && isActiveAcademicSession(account, term) &&
-                        loadCourseCache().any { sameCourseRecord(it, course) }
-                    if (valid) deleteCourseFromCache(course)
+                        targets.any { t -> cached.any { sameCourseRecord(it, t) } }
+                    if (valid) deleteCourseFromCache(course, targets)
                     valid
                 },
                 onFinished = { finishCourseDragDeletion(overlay) })
@@ -10766,8 +10439,10 @@ class MainActivity : ComponentActivity() {
         if (overlay != null) source?.cancelDragAndDrop()
     }
 
-    private fun showCourseDetails(course: Course) {
+    private fun showCourseDetails(course: Course, sourceCourses: List<Course> = listOf(course)) {
         if (detailOverlay != null || courseDialogCapturePending) return
+        val targets = sourceCourses.ifEmpty { listOf(course) }
+        val isMergedGroup = targets.size > 1
         courseDialogCapturePending = true
         captureUpdateBackdrop { pageSnapshot ->
             courseDialogCapturePending = false
@@ -10794,7 +10469,7 @@ class MainActivity : ComponentActivity() {
                 canEdit = !viewingPublicSchedule,
                 initialSlotCount = course.slotCount,
                 maxSlotCount = 10 - course.startSlot,
-                allowDurationEdit = course.isCustom,
+                allowDurationEdit = course.isCustom && !isMergedGroup,
                 bagNote = course.bagNote,
                 examNote = course.examNote,
                 customNote = course.customNote
@@ -10802,7 +10477,11 @@ class MainActivity : ComponentActivity() {
                     .orEmpty(),
                 canEditNotes = !viewingPublicSchedule,
                 onSave = { name, room, teacher, weeks, slotCount ->
-                    updateCourseCache(course, name, room, teacher, weeks, slotCount)
+                    if (isMergedGroup) {
+                        updateMergedCoursesCache(targets, name, room, teacher)
+                    } else {
+                        updateCourseCache(targets.first(), name, room, teacher, weeks, slotCount)
+                    }
                     hideCourseDetails()
                 },
                 onSaveNotes = { bag, exam, custom ->
@@ -10812,7 +10491,7 @@ class MainActivity : ComponentActivity() {
                         course.examNote.isNotBlank() ||
                         (course.customNote.isNotBlank() &&
                             (course.customNoteWeek == -1 || course.customNoteWeek == currentWeek))
-                    saveCourseNotes(course, bag, exam, custom)
+                    saveCourseNotes(targets, bag, exam, custom)
                     val hasNotes = bag.isNotBlank() || exam.isNotBlank() || custom.isNotBlank()
                     if (hasNotes) {
                         showLiquidToast(
@@ -10829,7 +10508,7 @@ class MainActivity : ComponentActivity() {
                     {
                         if (!deletionRequested) {
                             deletionRequested = true
-                            deleteCourseFromCache(course)
+                            deleteCourseFromCache(course, targets)
                             hideCourseDetails()
                         }
                     }
@@ -10976,6 +10655,30 @@ class MainActivity : ComponentActivity() {
         scheduleGrid?.setCourses(loadCourseCache())
     }
 
+    private fun updateMergedCoursesCache(
+        originals: List<Course>,
+        name: String,
+        room: String,
+        teacher: String
+    ) {
+        if (originals.isEmpty()) return
+        val isCustom = originals.first().isCustom
+        val source = if (isCustom) loadCustomCourseCache() else loadImportedCourseCache()
+        val normalizedRoom = normalizeClassroomName(room)
+        val updated = source.map { current ->
+            if (originals.any { sameCourseRecord(current, it) }) {
+                current.copy(
+                    name = name,
+                    room = normalizedRoom,
+                    teacher = teacher
+                )
+            } else current
+        }
+        val recolored = recolorCourses(updated)
+        if (isCustom) saveCustomCourseCache(recolored) else saveCourseCache(recolored)
+        scheduleGrid?.setCourses(loadCourseCache())
+    }
+
     /**
      * 刷新/重新登录时，用教务系统的新课程覆盖本地缓存前，先把旧缓存里的备注合并回来：
      * 考试时间按同名课程，手机袋按同名同教室，自定义备注按同一条课程记录。
@@ -11003,19 +10706,20 @@ class MainActivity : ComponentActivity() {
      * 考试时间：课程级备注，同步到同名课程的所有周与节次；
      * 自定义备注：同步到本节课（同名+同星期+同节次）的所有周，但不同步到其它节课。
      */
-    private fun saveCourseNotes(original: Course, bag: String, exam: String, custom: String) {
-        val source = if (original.isCustom) loadCustomCourseCache() else loadImportedCourseCache()
+    private fun saveCourseNotes(targets: List<Course>, bag: String, exam: String, custom: String) {
+        val anchor = targets.firstOrNull() ?: return
+        val source = if (anchor.isCustom) loadCustomCourseCache() else loadImportedCourseCache()
         val updated = source.map { current ->
             var result = current
-            if (current.name == original.name) {
+            if (current.name == anchor.name) {
                 // 考试时间：同步到所有同名课程的所有周与节次。
                 result = result.copy(examNote = exam)
                 // 手机袋号码：仅同名且同教室的课程才同步。
-                if (current.room == original.room) result = result.copy(bagNote = bag)
+                if (current.room == anchor.room) result = result.copy(bagNote = bag)
             }
             // 自定义备注：同一节课（同名+同星期+同节次，忽略周数）的所有周记录都同步，
             // 不同周的同名同节次课视为同一门课；其它节课（即使同名）不受影响。
-            if (sameCourseInstance(current, original)) {
+            if (targets.any { sameCourseInstance(current, it) }) {
                 val limitedCustom = custom.take(12)
                 result = result.copy(
                     customNote = limitedCustom,
@@ -11026,7 +10730,7 @@ class MainActivity : ComponentActivity() {
             result
         }
         val recolored = recolorCourses(updated)
-        if (original.isCustom) saveCustomCourseCache(recolored) else saveCourseCache(recolored)
+        if (anchor.isCustom) saveCustomCourseCache(recolored) else saveCourseCache(recolored)
         scheduleGrid?.setCourses(loadCourseCache())
     }
 
@@ -11037,23 +10741,25 @@ class MainActivity : ComponentActivity() {
             first.startSlot == second.startSlot &&
             first.slotCount == second.slotCount
 
-    private fun deleteCourseFromCache(course: Course) {
+    private fun deleteCourseFromCache(course: Course, sourceCourses: List<Course> = listOf(course)) {
         if (viewingPublicSchedule) return
+        val targets = sourceCourses.ifEmpty { listOf(course) }
+        val isCustom = targets.first().isCustom
         val account = getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getString(KEY_ACCOUNT, "").orEmpty()
         val term = selectedTerm()
-        val source = if (course.isCustom) loadCustomCourseCache() else loadImportedCourseCache()
-        val deletion = CourseDeletionUndo.capture(source) { sameCourseRecord(it, course) }
+        val source = if (isCustom) loadCustomCourseCache() else loadImportedCourseCache()
+        val deletion = CourseDeletionUndo.capture(source) { curr -> targets.any { sameCourseRecord(curr, it) } }
         if (!deletion.hasRemovedCourses) return
         // 同一门课可能同时存在于导入缓存和自定义缓存（历史版本的合并缓存或重复添加）。
         // 仅按课程内容匹配清理镜像缓存，避免导出整学期课表时残留已删除的课程。
-        val mirrorSource = if (course.isCustom) loadImportedCourseCache() else loadCustomCourseCache()
-        val mirrorDeletion = CourseDeletionUndo.capture(mirrorSource) { sameCourseContent(it, course) }
+        val mirrorSource = if (isCustom) loadImportedCourseCache() else loadCustomCourseCache()
+        val mirrorDeletion = CourseDeletionUndo.capture(mirrorSource) { curr -> targets.any { sameCourseContent(curr, it) } }
         val recolored = recolorCourses(deletion.remaining)
-        if (course.isCustom) saveCustomCourseCache(recolored) else saveCourseCache(recolored)
+        if (isCustom) saveCustomCourseCache(recolored) else saveCourseCache(recolored)
         if (mirrorDeletion.hasRemovedCourses) {
-            if (course.isCustom) saveCourseCache(mirrorDeletion.remaining) else saveCustomCourseCache(mirrorDeletion.remaining)
+            if (isCustom) saveCourseCache(mirrorDeletion.remaining) else saveCustomCourseCache(mirrorDeletion.remaining)
         }
-        scheduleGrid?.animateCourseRemoval(course, loadCourseCache())
+        scheduleGrid?.animateCourseRemoval(course, loadCourseCache(), targets)
         var restored = false
         showLiquidToast(
             message = "${course.name}已删除",
@@ -11068,13 +10774,13 @@ class MainActivity : ComponentActivity() {
                     return@undo
                 }
                 restored = true
-                val latest = if (course.isCustom) loadCustomCourseCache() else loadImportedCourseCache()
+                val latest = if (isCustom) loadCustomCourseCache() else loadImportedCourseCache()
                 val recovered = recolorCourses(deletion.restoreInto(latest, ::sameCourseRecord))
-                if (course.isCustom) saveCustomCourseCache(recovered) else saveCourseCache(recovered)
+                if (isCustom) saveCustomCourseCache(recovered) else saveCourseCache(recovered)
                 if (mirrorDeletion.hasRemovedCourses) {
-                    val latestMirror = if (course.isCustom) loadImportedCourseCache() else loadCustomCourseCache()
+                    val latestMirror = if (isCustom) loadImportedCourseCache() else loadCustomCourseCache()
                     val recoveredMirror = mirrorDeletion.restoreInto(latestMirror, ::sameCourseContent)
-                    if (course.isCustom) saveCourseCache(recoveredMirror) else saveCustomCourseCache(recoveredMirror)
+                    if (isCustom) saveCourseCache(recoveredMirror) else saveCustomCourseCache(recoveredMirror)
                 }
                 // setCourses also cancels an unfinished removal animation.
                 scheduleGrid?.setCourses(loadCourseCache())
@@ -11159,23 +10865,16 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         PocketBaseTelemetry.onBackground()
-        dormPageResumed = false
-        stopDormHistoryPolling()
-        dormRechargeVerificationRunnable?.let(window.decorView::removeCallbacks)
-        dormRechargeVerificationRunnable = null
+        SchoolCalendarConfig.stopAutoRefresh()
         super.onPause()
     }
 
     override fun onResume() {
         super.onResume()
         PocketBaseTelemetry.onForeground(this)
-        dormPageResumed = true
-        scheduleDormHistoryPoll()
+        SchoolCalendarConfig.startAutoRefresh(this) { onSchoolCalendarUpdated() }
         refreshScheduleCalendar()
         hideSystemNavigationBar()
-        if (dormElectricityOverlay != null) {
-            scheduleDormRechargeVerification(delayMillis = 350L, attemptsRemaining = 60)
-        }
         if (
             scoreUpdatesEnabled.value &&
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -11259,7 +10958,12 @@ class MainActivity : ComponentActivity() {
         unifiedAuthOverlay?.release()
         unifiedAuthOverlay = null
         gradeExamRequestGeneration++
-        gradeExamOverlay = null
+        scoreModeOverlay?.releaseSnapshot()
+        scoreModeOverlay = null
+        scoreModeMenuCapturePending = false
+        scoreTermOverlay?.releaseSnapshot()
+        scoreTermOverlay = null
+        scoreTermMenuCapturePending = false
         scoreReminderOverlay?.releaseSnapshot()
         scoreReminderOverlay = null
         scoreIntervalOverlay?.releaseSnapshot()
@@ -11275,9 +10979,6 @@ class MainActivity : ComponentActivity() {
         appearanceOverlay = null
         refreshScheduleConfirmOverlay?.releaseSnapshot()
         refreshScheduleConfirmOverlay = null
-        dormElectricityOverlay = null
-        invalidateDormRequests()
-        dormPaymentQrResolver.dispose()
         actionMenuOverlay?.releaseSnapshot()
         backgroundEditorOverlay?.releaseBitmap()
         backgroundEditorOverlay = null
@@ -11304,7 +11005,6 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         private const val NOTIFICATION_PERMISSION_REQUEST = 3001
-        private const val DORM_QR_SAVE_PERMISSION_REQUEST = 3002
         private const val PREFS_NAME = "offline_login"
         private const val SMART_LOCK_URL = "http://xgznms.sdau.edu.cn/auth/"
         private const val LIBRARY_RESERVATION_URL =
@@ -11332,8 +11032,9 @@ class MainActivity : ComponentActivity() {
         private const val SCORE_STATS_SCOPE = "term_or_all_v3"
         private const val KEY_EXAMS = "exams_cache"
         private const val KEY_EXAMS_PREFIX = "exams_cache_account"
-        private const val KEY_COLOR_MAP = "course_color_map"
-        private const val KEY_DARK_COLOR_MAP = "dark_course_color_map"
+        private const val KEY_EMPTY_ROOM_FAVORITES = "empty_room_favorites"
+        private const val KEY_COLOR_MAP = "course_color_map_v2"
+        private const val KEY_DARK_COLOR_MAP = "dark_course_color_map_v2"
         private const val KEY_PUSH_ENABLED = "push_enabled"
         private const val KEY_UPDATE_STARTED_CODE = "update_started_code"
         private const val KEY_CONFIRMED_ANNOUNCEMENT = "confirmed_announcement"
@@ -11350,10 +11051,10 @@ class MainActivity : ComponentActivity() {
         private const val VERSION_URL = "https://raw.giteeusercontent.com/sleexy/onlinedata/raw/master/WeSDAU_Class_Schedule_version.json"
         private const val APK_URL = "https://gitee.com/sleexy/onlinedata/raw/master/ClassSchedule-modern.apk"
         private const val UPDATE_FILE_NAME = "WeSDAU课程表最新版本.apk"
-        private const val SAME_WEEK_COURSE_COLOR_WEIGHT = 1.0
-        private const val NEARBY_COURSE_COLOR_WEIGHT = 3.0
-        private const val CURRENT_WEEK_COURSE_COLOR_WEIGHT = 6.0
-        private const val CURRENT_WEEK_NEARBY_COURSE_COLOR_WEIGHT = 8.0
+        private const val SAME_WEEK_COURSE_COLOR_WEIGHT = 2.5
+        private const val NEARBY_COURSE_COLOR_WEIGHT = 7.0
+        private const val CURRENT_WEEK_COURSE_COLOR_WEIGHT = 5.0
+        private const val CURRENT_WEEK_NEARBY_COURSE_COLOR_WEIGHT = 10.0
         private const val MIN_SAME_PAGE_COLOR_DISTANCE = 18.0
         private const val DARK_COURSE_CANDIDATE_COUNT = 64
         private const val DARK_COURSE_BACKGROUND_LIGHTNESS = 0.31
@@ -11361,16 +11062,36 @@ class MainActivity : ComponentActivity() {
         private const val DARK_COURSE_FOREGROUND_LIGHTNESS = 0.78
         private const val DARK_COURSE_FOREGROUND_CHROMA = 0.095
         private val COURSE_COLORS = intArrayOf(
-            Color.rgb(130, 173, 247), Color.rgb(237, 184, 119), Color.rgb(120, 225, 208),
-            Color.rgb(104, 154, 205), Color.rgb(232, 138, 117), Color.rgb(231, 121, 151),
-            Color.rgb(118, 181, 238), Color.rgb(184, 167, 246),
-            Color.rgb(205, 142, 190), Color.rgb(132, 176, 212), Color.rgb(222, 174, 104),
-            Color.rgb(125, 190, 151), Color.rgb(196, 143, 137), Color.rgb(151, 170, 218),
-            Color.rgb(222, 142, 125), Color.rgb(164, 142, 205), Color.rgb(111, 183, 198),
-            Color.rgb(211, 157, 116), Color.rgb(145, 193, 151), Color.rgb(191, 151, 210),
-            Color.rgb(120, 171, 207), Color.rgb(222, 158, 143), Color.rgb(156, 190, 126),
-            Color.rgb(202, 141, 167), Color.rgb(137, 161, 207), Color.rgb(213, 181, 117),
-            Color.rgb(132, 193, 184), Color.rgb(185, 153, 210)
+            // 前 12 个为主锚点色，按色相环均匀拉开，避免淡橙/米黄扎堆
+            Color.rgb(127, 179, 245), // 0 天空蓝 #7FB3F5
+            Color.rgb(240, 138, 120), // 1 暖珊瑚 #F08A78
+            Color.rgb(106, 209, 190), // 2 薄荷青 #6AD1BE
+            Color.rgb(177, 156, 245), // 3 薰衣草紫 #B19CF5
+            Color.rgb(236, 193, 111), // 4 琥珀黄 #ECC16F
+            Color.rgb(140, 203, 126), // 5 嫩草绿 #8CCB7E
+            Color.rgb(236, 136, 178), // 6 樱花粉 #EC88B2
+            Color.rgb(108, 191, 214), // 7 湖水蓝 #6CBFD6
+            Color.rgb(200, 144, 220), // 8 葡萄紫 #C890DC
+            Color.rgb(236, 161, 107), // 9 橘杏橙 #ECA16B
+            Color.rgb(110, 195, 154), // 10 翡翠绿 #6EC39A
+            Color.rgb(227, 133, 147), // 11 绯红玫瑰 #E38593
+            // 次级色：同样跨色相交叉排列，避免相邻索引颜色接近
+            Color.rgb(122, 160, 224), // 12 矢车菊蓝
+            Color.rgb(222, 152, 132), // 13 蜜桃赤陶
+            Color.rgb(118, 206, 204), // 14 青碧色
+            Color.rgb(162, 144, 226), // 15 紫罗兰
+            Color.rgb(214, 188, 114), // 16 麦芽黄
+            Color.rgb(138, 196, 142), // 17 苹果绿
+            Color.rgb(219, 136, 188), // 18 莓果粉
+            Color.rgb(114, 180, 210), // 19 晴空青蓝
+            Color.rgb(196, 142, 196), // 20 兰花紫
+            Color.rgb(228, 145, 112), // 21 日落橙
+            Color.rgb(116, 186, 168), // 22 松石绿
+            Color.rgb(218, 138, 162), // 23 蔷薇粉
+            Color.rgb(136, 174, 228), // 24 浅钴蓝
+            Color.rgb(164, 196, 126), // 25 豆蔻青绿
+            Color.rgb(184, 154, 222), // 26 丁香紫
+            Color.rgb(228, 174, 118)  // 27 焦糖杏
         )
         private const val DEFAULT_BACKGROUND_CLARITY = 0.64f
         private const val MIN_BACKGROUND_CLARITY = 0.40f
