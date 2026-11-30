@@ -335,7 +335,9 @@ internal class CampusLiquidBottomTabsView(
                             selectedTabIndex = { selectedIndexState },
                             onTabSelected = { index ->
                                 selectedIndexState = index
-                                onTabSelected(index, this@CampusLiquidBottomTabsView)
+                                post {
+                                    onTabSelected(index, this@CampusLiquidBottomTabsView)
+                                }
                             },
                             backdrop = backdrop,
                             tabsCount = 4,

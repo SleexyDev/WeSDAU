@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -30,6 +31,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -38,6 +40,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,7 +49,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -819,8 +824,6 @@ private fun EmptyRoomScheduleControlsCard(
                             effects = {
                                 vibrancy()
                                 if (themeColors.isDark) colorControls(brightness = 0f, saturation = 0.54f)
-                                blur((if (themeColors.isDark) 8.dp else 9.dp).toPx())
-                                lens(14.dp.toPx(), 28.dp.toPx())
                             },
                             shadow = null,
                             highlight = {
@@ -1147,6 +1150,14 @@ private fun EmptyRoomScheduleControlsCard(
     }
 }
 
+private data class EmptyRoomMatrixRow(
+    val key: String,
+    val floorLabel: String?,
+    val showFloorBadge: Boolean,
+    val topGapDp: Int,
+    val rooms: List<String>
+)
+
 @Composable
 private fun EmptyRoomMatrixBuildingCard(
     group: EmptyRoomBuildingGroup,
@@ -1216,8 +1227,6 @@ private fun EmptyRoomMatrixBuildingCard(
                             effects = {
                                 vibrancy()
                                 if (themeColors.isDark) colorControls(brightness = 0f, saturation = 0.54f)
-                                blur((if (themeColors.isDark) 8.dp else 9.dp).toPx())
-                                lens(14.dp.toPx(), 28.dp.toPx())
                             },
                             shadow = null,
                             highlight = {
@@ -1238,7 +1247,7 @@ private fun EmptyRoomMatrixBuildingCard(
                 Modifier
                     .fillMaxWidth()
                     .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
+                        interactionSource = null,
                         indication = null,
                         role = Role.Button,
                         onClick = onToggleExpand
@@ -1287,141 +1296,225 @@ private fun EmptyRoomMatrixBuildingCard(
             }
 
             if (expanded) {
-                Column(
-                    Modifier.padding(top = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    floorSections.forEach { (floorLabel, rooms) ->
-                        val rows = rooms.chunked(4)
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.Top
-                        ) {
-                            if (floorLabel != null) {
-                                Box(
-                                    Modifier
-                                        .width(30.dp)
-                                        .padding(top = 10.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    BasicText(
-                                        floorLabel,
-                                        style = TextStyle(
-                                            color = cardSecondary,
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            shadow = cardShadow
-                                        ),
-                                        maxLines = 1
+                val matrixRows = remember(floorSections) {
+                    buildList {
+                        floorSections.forEachIndexed { floorIndex, (floorLabel, rooms) ->
+                            rooms.chunked(4).forEachIndexed { rowIndex, rowRooms ->
+                                add(
+                                    EmptyRoomMatrixRow(
+                                        key = "${floorLabel ?: "all"}_$rowIndex",
+                                        floorLabel = floorLabel,
+                                        showFloorBadge = floorLabel != null && rowIndex == 0,
+                                        topGapDp = if (floorIndex > 0 && rowIndex == 0) 4 else 0,
+                                        rooms = rowRooms
                                     )
-                                }
+                                )
                             }
-                            Column(
-                                Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                        }
+                    }
+                }
+                val listState = rememberLazyListState()
+                val canScroll by remember(listState) {
+                    derivedStateOf { listState.canScrollForward || listState.canScrollBackward }
+                }
+                val scrollFraction by remember(listState, matrixRows.size) {
+                    derivedStateOf {
+                        val total = matrixRows.size.coerceAtLeast(1)
+                        val visibleInfo = listState.layoutInfo.visibleItemsInfo
+                        val visibleCount = visibleInfo.size
+                        if (!listState.canScrollForward && !listState.canScrollBackward ||
+                            visibleCount <= 0 || visibleCount >= total
+                        ) {
+                            null
+                        } else {
+                            val thumbRatio = (visibleCount.toFloat() / total).coerceIn(0.18f, 0.85f)
+                            val scrollableRange = (total - visibleCount).coerceAtLeast(1)
+                            val firstOffsetFraction = visibleInfo.firstOrNull()?.let { first ->
+                                val itemHeight = first.size.coerceAtLeast(1).toFloat()
+                                (-first.offset / itemHeight).coerceIn(0f, 1f)
+                            } ?: 0f
+                            val progress = ((listState.firstVisibleItemIndex + firstOffsetFraction) / scrollableRange)
+                                .coerceIn(0f, 1f)
+                            thumbRatio to progress
+                        }
+                    }
+                }
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(top = 12.dp)
+                        .heightIn(max = 264.dp)
+                ) {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(end = if (canScroll) 9.dp else 0.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        items(
+                            items = matrixRows,
+                            key = { it.key }
+                        ) { row ->
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = row.topGapDp.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                rows.forEach { rowRooms ->
-                                    Row(
-                                        Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                if (row.floorLabel != null) {
+                                    Box(
+                                        Modifier.width(30.dp),
+                                        contentAlignment = Alignment.Center
                                     ) {
-                                        rowRooms.forEach { room ->
-                                            val matchKey = emptyRoomMatchKey(room)
-                                            val isSelected = selectedRoom != null &&
-                                                selectedRoom.first == group.title &&
-                                                emptyRoomMatchKey(selectedRoom.second) == matchKey
-                                            val isContinuous = nextSectionRooms != null && matchKey in nextSectionRooms
-                                            val isFavorite = matchKey in favorites
-
-                                            val cellShape = RoundedCornerShape(10.dp)
-                                            val cellBg = when {
-                                                isSelected && isMaterial -> m.primary
-                                                isSelected -> if (themeColors.isDark) {
-                                                    Color.White.copy(alpha = 0.30f)
-                                                } else {
-                                                    themeColors.accent
-                                                }
-                                                isMaterial -> m.surfaceContainerHigh
-                                                else -> if (themeColors.isDark) {
-                                                    Color.White.copy(alpha = 0.12f)
-                                                } else {
-                                                    Color.White.copy(alpha = 0.28f)
-                                                }
-                                            }
-                                            val cellBorder = when {
-                                                isSelected && !isMaterial -> themeColors.glassOutline
-                                                isMaterial -> m.outlineVariant.copy(alpha = 0.45f)
-                                                else -> themeColors.glassOutline.copy(alpha = 0.36f)
-                                            }
-                                            val cellText = when {
-                                                isSelected && isMaterial -> m.onPrimary
-                                                isSelected -> Color.White
-                                                else -> cardPrimary
-                                            }
-
-                                            Box(
-                                                Modifier
-                                                    .weight(1f)
-                                                    .heightIn(min = 38.dp)
-                                                    .clip(cellShape)
-                                                    .background(cellBg, cellShape)
-                                                    .border(1.dp, cellBorder, cellShape)
-                                                    .clickable(
-                                                        interactionSource = remember { MutableInteractionSource() },
-                                                        indication = null,
-                                                        role = Role.Button
-                                                    ) {
-                                                        onRoomClick(room)
-                                                    }
-                                                    .padding(horizontal = 4.dp, vertical = 6.dp),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                if (isContinuous || isFavorite) {
-                                                    Row(
-                                                        Modifier
-                                                            .align(Alignment.TopEnd)
-                                                            .padding(top = 1.dp, end = 1.dp),
-                                                        horizontalArrangement = Arrangement.spacedBy(2.dp)
-                                                    ) {
-                                                        if (isContinuous) {
-                                                            Box(
-                                                                Modifier
-                                                                    .size(5.dp)
-                                                                    .clip(CircleShape)
-                                                                    .background(Color(0xFF10B981), CircleShape)
-                                                            )
-                                                        }
-                                                        if (isFavorite) {
-                                                            Box(
-                                                                Modifier
-                                                                    .size(5.dp)
-                                                                    .clip(CircleShape)
-                                                                    .background(Color(0xFFF59E0B), CircleShape)
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                                BasicText(
-                                                    room,
-                                                    style = TextStyle(
-                                                        color = cellText,
-                                                        fontSize = 11.5f.sp,
-                                                        fontWeight = FontWeight.Bold,
-                                                        textAlign = TextAlign.Center,
-                                                        shadow = if (isSelected) null else cardShadow
-                                                    ),
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                        }
-                                        repeat(4 - rowRooms.size) {
-                                            Spacer(Modifier.weight(1f))
+                                        if (row.showFloorBadge) {
+                                            BasicText(
+                                                row.floorLabel,
+                                                style = TextStyle(
+                                                    color = cardSecondary,
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    shadow = cardShadow
+                                                ),
+                                                maxLines = 1
+                                            )
                                         }
                                     }
                                 }
+                                Row(
+                                    Modifier.weight(1f),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    row.rooms.forEach { room ->
+                                        val matchKey = emptyRoomMatchKey(room)
+                                        val isSelected = selectedRoom != null &&
+                                            selectedRoom.first == group.title &&
+                                            emptyRoomMatchKey(selectedRoom.second) == matchKey
+                                        val isContinuous = nextSectionRooms != null && matchKey in nextSectionRooms
+                                        val isFavorite = matchKey in favorites
+
+                                        val cellShape = RoundedCornerShape(10.dp)
+                                        val cellBg = when {
+                                            isSelected && isMaterial -> m.primary
+                                            isSelected -> if (themeColors.isDark) {
+                                                Color.White.copy(alpha = 0.30f)
+                                            } else {
+                                                themeColors.accent
+                                            }
+                                            isMaterial -> m.surfaceContainerHigh
+                                            else -> if (themeColors.isDark) {
+                                                Color.White.copy(alpha = 0.12f)
+                                            } else {
+                                                Color.White.copy(alpha = 0.28f)
+                                            }
+                                        }
+                                        val cellBorder = when {
+                                            isSelected && !isMaterial -> themeColors.glassOutline
+                                            isMaterial -> m.outlineVariant.copy(alpha = 0.45f)
+                                            else -> themeColors.glassOutline.copy(alpha = 0.36f)
+                                        }
+                                        val cellText = when {
+                                            isSelected && isMaterial -> m.onPrimary
+                                            isSelected -> Color.White
+                                            else -> cardPrimary
+                                        }
+
+                                        Box(
+                                            Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 38.dp)
+                                                .clip(cellShape)
+                                                .background(cellBg, cellShape)
+                                                .border(1.dp, cellBorder, cellShape)
+                                                .clickable(
+                                                    interactionSource = null,
+                                                    indication = null,
+                                                    role = Role.Button
+                                                ) {
+                                                    onRoomClick(room)
+                                                }
+                                                .padding(horizontal = 4.dp, vertical = 6.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            if (isContinuous || isFavorite) {
+                                                Row(
+                                                    Modifier
+                                                        .align(Alignment.TopEnd)
+                                                        .padding(top = 1.dp, end = 1.dp),
+                                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                                ) {
+                                                    if (isContinuous) {
+                                                        Box(
+                                                            Modifier
+                                                                .size(5.dp)
+                                                                .clip(CircleShape)
+                                                                .background(Color(0xFF10B981), CircleShape)
+                                                        )
+                                                    }
+                                                    if (isFavorite) {
+                                                        Box(
+                                                            Modifier
+                                                                .size(5.dp)
+                                                                .clip(CircleShape)
+                                                                .background(Color(0xFFF59E0B), CircleShape)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            BasicText(
+                                                room,
+                                                style = TextStyle(
+                                                    color = cellText,
+                                                    fontSize = 11.5f.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    textAlign = TextAlign.Center,
+                                                    shadow = if (isSelected) null else cardShadow
+                                                ),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                    repeat(4 - row.rooms.size) {
+                                        Spacer(Modifier.weight(1f))
+                                    }
+                                }
                             }
+                        }
+                    }
+
+                    scrollFraction?.let { (thumbRatio, progress) ->
+                        val trackColor = when {
+                            isMaterial -> m.outlineVariant.copy(alpha = 0.35f)
+                            themeColors.isDark -> Color.White.copy(alpha = 0.14f)
+                            else -> Color.Black.copy(alpha = 0.08f)
+                        }
+                        val thumbColor = when {
+                            isMaterial -> m.primary.copy(alpha = 0.58f)
+                            themeColors.isDark -> Color.White.copy(alpha = 0.52f)
+                            else -> themeColors.accent.copy(alpha = 0.58f)
+                        }
+                        Canvas(
+                            Modifier
+                                .align(Alignment.TopEnd)
+                                .fillMaxHeight()
+                                .padding(vertical = 2.dp)
+                                .width(3.dp)
+                        ) {
+                            val corner = CornerRadius(size.width / 2f, size.width / 2f)
+                            drawRoundRect(
+                                color = trackColor,
+                                cornerRadius = corner
+                            )
+                            val thumbH = size.height * thumbRatio
+                            val thumbTop = (size.height - thumbH) * progress
+                            drawRoundRect(
+                                color = thumbColor,
+                                topLeft = Offset(0f, thumbTop),
+                                size = Size(size.width, thumbH),
+                                cornerRadius = corner
+                            )
                         }
                     }
                 }
@@ -1707,7 +1800,6 @@ private fun EmptyRoomInlineSearchBar(
                         effects = {
                             vibrancy()
                             if (themeColors.isDark) colorControls(brightness = 0f, saturation = 0.54f)
-                            blur((if (themeColors.isDark) 8.dp else 9.dp).toPx())
                             lens(12.dp.toPx(), 24.dp.toPx())
                         },
                         shadow = null,

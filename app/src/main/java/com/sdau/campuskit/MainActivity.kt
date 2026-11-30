@@ -1,6 +1,7 @@
 package com.sdau.campuskit
 
 import android.Manifest
+import androidx.core.view.OneShotPreDrawListener
 import android.app.AlarmManager
 import android.app.DownloadManager
 import android.content.Context
@@ -173,8 +174,15 @@ class MainActivity : ComponentActivity() {
     private var schedulePageBackgroundImage: ImageView? = null
     private var schedulePageBackgroundScrim: View? = null
     private var mainSectionHost: FrameLayout? = null
+    private val cachedMainSections = arrayOfNulls<View>(4)
     private var currentMainSection = 0
     private var mainSectionTransitionGeneration = 0
+    private var lastEmptyRoomUiSnapshotKey: String? = null
+    private var lastEmptyRoomDayKey: String? = null
+    private var cachedEmptyRoomDayKeys: Map<String, Set<String>> = emptyMap()
+    private var lastEmptyRoomResultRef: RemoteEmptyRoomResult? = null
+    private var cachedEmptyRoomGroups: List<EmptyRoomBuildingGroup> = emptyList()
+    private val emptyRoomNumberRegex = Regex("\\d+")
     private var detailOverlay: LiquidCourseDialogView? = null
     private enum class ScoreViewMode { COURSE_SCORES, GRADE_EXAMS }
 
@@ -2246,11 +2254,15 @@ class MainActivity : ComponentActivity() {
         val navigationVisibleHeight = dp(if (isMaterial) 76 else 64)
         val navigationHostHeight = dp(if (isMaterial) 76 else 124)
         val navigationBottomMargin = if (isMaterial) 0 else dp(16)
+        cachedMainSections.fill(null)
         val initialSection = when (currentMainSection) {
             1 -> buildExamSection()
             2 -> buildGradesSection()
             3 -> buildEmptyRoomSection()
             else -> buildScheduleSection()
+        }
+        if (currentMainSection in cachedMainSections.indices) {
+            cachedMainSections[currentMainSection] = initialSection
         }
         val sectionHost = FrameLayout(this).apply {
             setBackgroundColor(Color.TRANSPARENT)
@@ -2462,11 +2474,23 @@ class MainActivity : ComponentActivity() {
                 refreshEmptyRooms(forceRefresh = false)
             }
         }
-        val next = when (index) {
-            1 -> buildExamSection()
-            2 -> buildGradesSection()
-            3 -> buildEmptyRoomSection()
-            else -> buildScheduleSection()
+        val cachedSection = cachedMainSections.getOrNull(index)
+        val next = if (cachedSection != null) {
+            if (index == 3 && !viewingPublicSchedule) {
+                syncEmptyRoomUiState()
+            }
+            cachedSection
+        } else {
+            when (index) {
+                1 -> buildExamSection()
+                2 -> buildGradesSection()
+                3 -> buildEmptyRoomSection()
+                else -> buildScheduleSection()
+            }.also { created ->
+                if (index in cachedMainSections.indices) {
+                    cachedMainSections[index] = created
+                }
+            }
         }
         // Exam, score and empty-room pages contain their own full-page backdrop source for
         // LiquidGlass sampling. Sliding that source over the fixed custom
@@ -2482,65 +2506,120 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * 始终只保留“当前页 + 正在进入页”两层，并用代次阻止旧动画清理新页面。
-     * 这同时覆盖底栏快速切换和教务数据异步刷新，避免多个半透明页面偶发叠加。
+     * 始终只保留“当前页 + 正在进入页”两层过渡，其余缓存页保持 View.GONE 复用，
+     * 并用代次阻止旧动画清理新页面；动画期间启用硬件加速层以避免重绘 Backdrop 模糊与折射。
      */
     private fun replaceMainSection(
         host: FrameLayout,
         next: View,
         sectionIndex: Int,
         enterTranslationX: Float = 0f,
-        enterDuration: Long = 180L
+        enterDuration: Long = 180L,
+        replaceCached: Boolean = false
     ) {
         if (host !== mainSectionHost || currentMainSection != sectionIndex) return
         val generation = ++mainSectionTransitionGeneration
+        if (replaceCached && sectionIndex in cachedMainSections.indices) {
+            cachedMainSections[sectionIndex] = next
+        }
 
-        // 最上层子 View 才是用户当前看到的页面；更早的残留层立即移除。
-        val previous = host.getChildAt(host.childCount - 1)
+        // 最上层可见子 View 才是用户当前看到的页面；其余缓存页置 INVISIBLE 保留测量结果，非缓存残留层移除。
+        var previous: View? = null
         for (childIndex in host.childCount - 1 downTo 0) {
             val child = host.getChildAt(childIndex)
+            if (child === next) continue
             child.animate().setListener(null).withEndAction(null).cancel()
-            if (child !== previous) host.removeViewAt(childIndex)
+            child.setLayerType(View.LAYER_TYPE_NONE, null)
+            val isCachedOwner = cachedMainSections.any { it === child }
+            if (previous == null && child.visibility == View.VISIBLE) {
+                previous = child
+            } else if (isCachedOwner) {
+                child.visibility = View.INVISIBLE
+                child.alpha = 1f
+                child.translationX = 0f
+            } else {
+                host.removeViewAt(childIndex)
+            }
         }
 
         next.animate().setListener(null).withEndAction(null).cancel()
+        if (next.parent !== host) {
+            host.addView(next, FrameLayout.LayoutParams(-1, -1))
+        } else {
+            next.bringToFront()
+        }
+        next.visibility = View.VISIBLE
         next.alpha = 0f
         next.translationX = enterTranslationX
-        host.addView(next, FrameLayout.LayoutParams(-1, -1))
 
-        next.animate()
-            .alpha(1f)
-            .translationX(0f)
-            .setDuration(enterDuration)
-            .withEndAction {
-                if (
-                    generation == mainSectionTransitionGeneration &&
-                    host === mainSectionHost &&
-                    currentMainSection == sectionIndex &&
-                    next.parent === host
-                ) {
-                    // 动画完成后强制恢复单层，防止刷新回调与导航回调交错留下旧页。
-                    for (childIndex in host.childCount - 1 downTo 0) {
-                        val child = host.getChildAt(childIndex)
-                        if (child !== next) {
+        fun startTransition() {
+            if (
+                generation != mainSectionTransitionGeneration ||
+                host !== mainSectionHost ||
+                currentMainSection != sectionIndex ||
+                next.parent !== host
+            ) {
+                return
+            }
+            next.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+            previous?.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+
+            next.animate()
+                .alpha(1f)
+                .translationX(0f)
+                .setDuration(enterDuration)
+                .withEndAction {
+                    next.setLayerType(View.LAYER_TYPE_NONE, null)
+                    if (
+                        generation == mainSectionTransitionGeneration &&
+                        host === mainSectionHost &&
+                        currentMainSection == sectionIndex &&
+                        next.parent === host
+                    ) {
+                        // 动画完成后强制恢复单层可见，缓存页隐藏保留，非缓存页移除。
+                        for (childIndex in host.childCount - 1 downTo 0) {
+                            val child = host.getChildAt(childIndex)
+                            if (child === next) continue
                             child.animate().setListener(null).withEndAction(null).cancel()
-                            host.removeViewAt(childIndex)
+                            child.setLayerType(View.LAYER_TYPE_NONE, null)
+                            if (cachedMainSections.any { it === child }) {
+                                child.visibility = View.INVISIBLE
+                                child.alpha = 1f
+                                child.translationX = 0f
+                            } else {
+                                host.removeViewAt(childIndex)
+                            }
+                        }
+                        next.alpha = 1f
+                        next.translationX = 0f
+                    }
+                }
+                .start()
+
+            previous?.animate()
+                ?.alpha(0f)
+                ?.translationX(-enterTranslationX * .55f)
+                ?.setDuration(minOf(160L, enterDuration))
+                ?.withEndAction {
+                    previous.setLayerType(View.LAYER_TYPE_NONE, null)
+                    if (previous.parent === host) {
+                        if (cachedMainSections.any { it === previous }) {
+                            previous.visibility = View.INVISIBLE
+                            previous.alpha = 1f
+                            previous.translationX = 0f
+                        } else {
+                            host.removeView(previous)
                         }
                     }
-                    next.alpha = 1f
-                    next.translationX = 0f
                 }
-            }
-            .start()
+                ?.start()
+        }
 
-        previous?.animate()
-            ?.alpha(0f)
-            ?.translationX(-enterTranslationX * .55f)
-            ?.setDuration(minOf(160L, enterDuration))
-            ?.withEndAction {
-                if (previous.parent === host) host.removeView(previous)
-            }
-            ?.start()
+        if (next.isLaidOut) {
+            startTransition()
+        } else {
+            OneShotPreDrawListener.add(next) { startTransition() }
+        }
     }
 
     private fun buildExamSection(refresh: Boolean = true): View {
@@ -2624,9 +2703,12 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun refreshVisibleExams() {
-        if (currentMainSection != 1) return
+        if (currentMainSection != 1) {
+            cachedMainSections[1] = null
+            return
+        }
         val host = mainSectionHost ?: return
-        replaceMainSection(host, buildExamSection(refresh = false), 1, 0f, 170L)
+        replaceMainSection(host, buildExamSection(refresh = false), 1, 0f, 170L, replaceCached = true)
     }
 
     private fun buildExamStateSection(
@@ -2838,9 +2920,12 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun refreshVisibleGrades() {
-        if (currentMainSection != 2) return
+        if (currentMainSection != 2) {
+            cachedMainSections[2] = null
+            return
+        }
         val host = mainSectionHost ?: return
-        replaceMainSection(host, buildGradesSection(refresh = false), 2, 0f, 170L)
+        replaceMainSection(host, buildGradesSection(refresh = false), 2, 0f, 170L, replaceCached = true)
     }
 
     private fun ensureEmptyRoomFavoritesLoaded() {
@@ -2873,18 +2958,52 @@ class MainActivity : ComponentActivity() {
             it.campus == emptyRoomCampus && it.week == emptyRoomWeek &&
                 it.weekday == emptyRoomWeekday && it.sectionCode == emptyRoomSectionCode
         }
-        val daySectionKeys = linkedMapOf<String, Set<String>>()
-        emptyRoomSectionSlots().forEach { slot ->
+        val slots = emptyRoomSectionSlots()
+        val daySlotsSignature = slots.joinToString(",") { slot ->
             val cached = emptyRoomCache[
                 emptyRoomCacheKey(emptyRoomCampus, emptyRoomWeek, emptyRoomWeekday, slot.code)
             ]
-            if (cached != null) {
-                daySectionKeys[slot.code] = cached.rooms.asSequence()
-                    .map { it.trim().removePrefix("@").trim() }
-                    .filter { it.isNotBlank() && shouldDisplayEmptyRoom(cached.campus, it) }
-                    .map(::emptyRoomMatchKey)
-                    .toSet()
+            "${slot.code}:${cached?.let(System::identityHashCode) ?: 0}"
+        }
+        val dayKey = "$emptyRoomCampus|$emptyRoomWeek|$emptyRoomWeekday|$daySlotsSignature"
+        val snapshotKey = "$dayKey|$emptyRoomSectionCode|$termWeek|$todayWeekday|" +
+            "$emptyRoomsLoading|$emptyRoomContinuousLoading|$emptyRoomFullDayLoading|" +
+            "${emptyRoomLoadError.orEmpty()}|${currentResult?.let(System::identityHashCode) ?: 0}|" +
+            "${emptyRoomFavorites.size}:${emptyRoomFavorites.hashCode()}|" +
+            "$emptyRoomOnlyContinuous|$emptyRoomOnlyFavorites|$emptyRoomSearchQuery|" +
+            "${emptyRoomSelectedRoom?.first.orEmpty()}:${emptyRoomSelectedRoom?.second.orEmpty()}"
+        if (snapshotKey == lastEmptyRoomUiSnapshotKey) return
+        lastEmptyRoomUiSnapshotKey = snapshotKey
+
+        val daySectionKeys = if (dayKey == lastEmptyRoomDayKey) {
+            cachedEmptyRoomDayKeys
+        } else {
+            val computed = linkedMapOf<String, Set<String>>()
+            slots.forEach { slot ->
+                val cached = emptyRoomCache[
+                    emptyRoomCacheKey(emptyRoomCampus, emptyRoomWeek, emptyRoomWeekday, slot.code)
+                ]
+                if (cached != null) {
+                    computed[slot.code] = cached.rooms.asSequence()
+                        .map { it.trim().removePrefix("@").trim() }
+                        .filter { it.isNotBlank() && shouldDisplayEmptyRoom(cached.campus, it) }
+                        .map(::emptyRoomMatchKey)
+                        .toSet()
+                }
             }
+            lastEmptyRoomDayKey = dayKey
+            cachedEmptyRoomDayKeys = computed
+            computed
+        }
+        val groups = if (currentResult == null) {
+            lastEmptyRoomResultRef = null
+            cachedEmptyRoomGroups = emptyList()
+            emptyList()
+        } else if (currentResult === lastEmptyRoomResultRef) {
+            cachedEmptyRoomGroups
+        } else {
+            lastEmptyRoomResultRef = currentResult
+            groupEmptyRooms(currentResult).also { cachedEmptyRoomGroups = it }
         }
         emptyRoomUiState.value = EmptyRoomUiState(
             campus = emptyRoomCampus,
@@ -2897,7 +3016,7 @@ class MainActivity : ComponentActivity() {
             continuousLoading = emptyRoomContinuousLoading,
             fullDayLoading = emptyRoomFullDayLoading,
             loadError = emptyRoomLoadError,
-            groups = currentResult?.let(::groupEmptyRooms).orEmpty(),
+            groups = groups,
             preferredGroupTitle = defaultEmptyRoomPreferredGroup(emptyRoomCampus),
             daySectionRoomKeys = daySectionKeys,
             favorites = emptyRoomFavorites.toSet(),
@@ -3207,7 +3326,7 @@ class MainActivity : ComponentActivity() {
         return true
     }
 
-    private fun emptyRoomNaturalSortKey(room: String): String = Regex("\\d+")
+    private fun emptyRoomNaturalSortKey(room: String): String = emptyRoomNumberRegex
         .replace(emptyRoomMatchKey(room)) { match -> match.value.padStart(7, '0') }
 
     private fun onEmptyRoomQueryParamsChanged(forceRefresh: Boolean = false) {
